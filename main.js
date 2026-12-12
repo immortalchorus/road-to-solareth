@@ -378,6 +378,71 @@ const architectureVentTexture = loadSurfaceTexture("assets/textures/architecture
 const mechanicalRibTexture = loadSurfaceTexture("assets/textures/mechanical-ribs.jpg?v=embedded-assets-1", 1.4, 3.2);
 const pyramidPanelTexture = loadSurfaceTexture("assets/textures/pyramid-panel-0056.jpg?v=imported-pyramid-1");
 
+function createArtDecoFacadeTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  // Deep charcoal-limestone Art Deco base
+  ctx.fillStyle = "#262b31";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle vertical fluted stone bays
+  for (let x = 0; x < 256; x += 32) {
+    const grad = ctx.createLinearGradient(x, 0, x + 32, 0);
+    grad.addColorStop(0, "#1c2026");
+    grad.addColorStop(0.18, "#313840");
+    grad.addColorStop(0.5, "#282e35");
+    grad.addColorStop(0.82, "#323941");
+    grad.addColorStop(1, "#1b1f25");
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, 32, 256);
+
+    // Thin brushed-brass vertical Art Deco pinstripe along pilaster edges
+    ctx.fillStyle = "rgba(212, 170, 90, 0.42)";
+    ctx.fillRect(x + 2, 0, 2, 256);
+    ctx.fillRect(x + 28, 0, 2, 256);
+  }
+
+  // Horizontal Art Deco spandrel bands with stepped chevron motif
+  for (const y of [0, 128]) {
+    ctx.fillStyle = "#171b20";
+    ctx.fillRect(0, y, 256, 20);
+    ctx.fillStyle = "rgba(214, 174, 96, 0.72)";
+    ctx.fillRect(0, y, 256, 3);
+    ctx.fillRect(0, y + 17, 256, 3);
+
+    // Repeating Art Deco chevrons inside each spandrel
+    ctx.strokeStyle = "rgba(214, 174, 96, 0.65)";
+    ctx.lineWidth = 2;
+    for (let x = 0; x < 256; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y + 14);
+      ctx.lineTo(x + 16, y + 5);
+      ctx.lineTo(x + 28, y + 14);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle recessed dark window spandrel panels
+  ctx.fillStyle = "rgba(10, 14, 18, 0.45)";
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillRect(x + 8, 24, 16, 98);
+    ctx.fillRect(x + 8, 152, 16, 98);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 3);
+  texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  texture.encoding = THREE.sRGBEncoding;
+  return texture;
+}
+
+const artDecoFacadeTexture = createArtDecoFacadeTexture();
+
 const pyramidPanelMaterial = new THREE.MeshStandardMaterial({
   color: 0xb8bdc0,
   map: pyramidPanelTexture,
@@ -411,7 +476,10 @@ const materials = {
   detentionConcrete: new THREE.MeshStandardMaterial({ color: 0x8a7568, metalness: 0.22, roughness: 0.82, map: architectureArmorTexture, bumpMap: architectureArmorTexture, bumpScale: 0.055 }),
   prisonConcrete: new THREE.MeshStandardMaterial({ color: 0x4a5057, metalness: 0.55, roughness: 0.58, map: architectureArmorTexture, bumpMap: architectureArmorTexture, bumpScale: 0.045 }),
   prisonPanel: new THREE.MeshStandardMaterial({ color: 0x2c343c, metalness: 0.84, roughness: 0.34, map: architectureVentTexture, bumpMap: architectureVentTexture, bumpScale: 0.035 }),
-  guardTowerShell: new THREE.MeshStandardMaterial({ color: 0x76838c, metalness: 0.78, roughness: 0.3 }),
+  artDecoStone: new THREE.MeshStandardMaterial({ color: 0xb8bec4, metalness: 0.48, roughness: 0.46, map: artDecoFacadeTexture }),
+  artDecoPanel: new THREE.MeshStandardMaterial({ color: 0x1d2329, metalness: 0.82, roughness: 0.28 }),
+  artDecoBrass: new THREE.MeshStandardMaterial({ color: 0xd4aa5a, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.7 }),
+  guardTowerShell: new THREE.MeshStandardMaterial({ color: 0x262d34, metalness: 0.72, roughness: 0.34 }),
   mazeShell: new THREE.MeshStandardMaterial({ color: 0x343d46, metalness: 0.88, roughness: 0.3, map: architectureVentTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.035 }),
   mazeFloor: new THREE.MeshStandardMaterial({ color: 0x171d23, metalness: 0.92, roughness: 0.24, map: mechanicalRibTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.028 }),
   prisonPipe: new THREE.MeshStandardMaterial({ color: 0x667075, metalness: 0.92, roughness: 0.23, map: mechanicalRibTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.025 }),
@@ -1096,8 +1164,8 @@ function loadGuardTowerModel() {
       const scale = 50 / height;
       const sourcePosition = geometry.getAttribute("position");
       const sourceNormal = geometry.getAttribute("normal");
-      const positionBuckets = [[], [], []];
-      const normalBuckets = [[], [], []];
+      const shellPositions = [];
+      const shellNormals = [];
       for (let vertex = 0; vertex < sourcePosition.count; vertex += 3) {
         const min = [Infinity, Infinity, Infinity];
         const max = [-Infinity, -Infinity, -Infinity];
@@ -1111,23 +1179,15 @@ function loadGuardTowerModel() {
         }
         const spans = max.map((value, axis) => value - min[axis]).sort((a, b) => a - b);
         const paneFace = spans[0] < 0.02 && spans[1] > 15 && spans[1] < 19 && spans[2] > 33 && spans[2] < 39;
-        let bucket = 0;
-        if (paneFace) {
-          const paneX = Math.round((min[0] + max[0]) * 0.5);
-          const paneY = Math.round((min[1] + max[1]) * 0.5);
-          const paneZ = Math.round((min[2] + max[2]) * 0.5);
-          const lightSeed = Math.abs((paneX * 73856093) ^ (paneY * 19349663) ^ (paneZ * 83492791));
-          if ((lightSeed % 100) < 74) bucket = (lightSeed % 5) === 0 ? 2 : 1;
-          else continue;
-        }
+        if (paneFace) continue;
         for (let corner = 0; corner < 3; corner++) {
-          positionBuckets[bucket].push(
+          shellPositions.push(
             (sourcePosition.getX(vertex + corner) - center.x) * scale,
             (sourcePosition.getY(vertex + corner) - bounds.min.y) * scale,
             (sourcePosition.getZ(vertex + corner) - center.z) * scale
           );
           if (sourceNormal) {
-            normalBuckets[bucket].push(
+            shellNormals.push(
               sourceNormal.getX(vertex + corner),
               sourceNormal.getY(vertex + corner),
               sourceNormal.getZ(vertex + corner)
@@ -1136,18 +1196,78 @@ function loadGuardTowerModel() {
         }
       }
       geometry.dispose();
-      const geometries = positionBuckets.map((positions, index) => {
-        const part = new THREE.BufferGeometry();
-        part.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        if (normalBuckets[index].length) {
-          part.setAttribute("normal", new THREE.Float32BufferAttribute(normalBuckets[index], 3));
-        } else {
-          part.computeVertexNormals();
+
+      const shell = new THREE.BufferGeometry();
+      shell.setAttribute("position", new THREE.Float32BufferAttribute(shellPositions, 3));
+      if (shellNormals.length) shell.setAttribute("normal", new THREE.Float32BufferAttribute(shellNormals, 3));
+      else shell.computeVertexNormals();
+      shell.computeBoundingSphere();
+      registerSharedGeometry(shell);
+
+      // Low-poly Art Deco architectural trim, vertical golden mullions, and stepped crown accents
+      const unitBox = new THREE.BoxGeometry(1, 1, 1);
+      const dummy = new THREE.Object3D();
+      const brassEntries = [];
+      const warmEntries = [];
+      const coolEntries = [];
+      const addBox = (list, x, y, z, sx, sy, sz, rotY = 0) => {
+        dummy.position.set(x, y, z);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(sx, sy, sz);
+        dummy.updateMatrix();
+        list.push({ geometry: unitBox, matrix: dummy.matrix.clone() });
+      };
+
+      // 4 stepped Art Deco corner pilasters rising above the setback roof into finials
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(brassEntries, sx * 5.72, 22.8, sz * 5.72, 1.05, 24.4, 1.05);
+          addBox(brassEntries, sx * 5.72, 35.8, sz * 5.72, 0.58, 2.2, 0.58);
         }
-        part.computeBoundingSphere();
-        return registerSharedGeometry(part);
-      });
-      resolve({ shell: geometries[0], warmWindows: geometries[1], coolWindows: geometries[2] });
+      }
+      // 3 horizontal Art Deco setback cornices / belt courses + spire collar
+      addBox(brassEntries, 0, 10.95, 0, 12.5, 0.72, 12.5);
+      addBox(brassEntries, 0, 22.0, 0, 12.05, 0.52, 12.05);
+      addBox(brassEntries, 0, 33.15, 0, 12.6, 0.92, 12.6);
+      addBox(brassEntries, 0, 45.2, 0, 4.1, 0.65, 4.1);
+
+      // 4 facades: central Art Deco spine fin, stepped chevron crown, vertical golden mullions, cyan crown slits
+      for (let face = 0; face < 4; face++) {
+        const angle = face * Math.PI * 0.5;
+        const alongX = face % 2 === 0;
+        const sign = face < 2 ? 1 : -1;
+        const placeOnFace = (list, lateral, y, depthOut, width, heightVal, depth) => {
+          const px = alongX ? lateral : sign * depthOut;
+          const pz = alongX ? sign * depthOut : lateral;
+          addBox(list, px, y, pz, alongX ? width : depth, heightVal, alongX ? depth : width);
+        };
+
+        // Central vertical brass spine & stepped Art Deco chevron crown tiers
+        placeOnFace(brassEntries, 0, 23.0, 5.88, 0.82, 24.6, 0.42);
+        placeOnFace(brassEntries, 0, 34.4, 5.15, 7.6, 1.15, 0.55);
+        placeOnFace(brassEntries, 0, 35.8, 4.55, 4.6, 1.25, 0.55);
+        // Spire vertical Art Deco fin
+        placeOnFace(brassEntries, 0, 42.6, 1.85, 0.34, 11.2, 1.25);
+
+        // 4 tall continuous vertical golden Art Deco recessed window mullions
+        for (const offset of [-3.85, -1.65, 1.65, 3.85]) {
+          placeOnFace(warmEntries, offset, 21.95, 5.82, 0.48, 20.4, 0.16);
+        }
+        // Horizontal Art Deco crown lantern frieze
+        placeOnFace(warmEntries, 0, 32.35, 5.84, 9.6, 0.42, 0.18);
+
+        // Cool cyan Art Deco vertical spire & crown accent slits
+        placeOnFace(coolEntries, -1.2, 35.6, 4.85, 0.28, 3.4, 0.16);
+        placeOnFace(coolEntries, 1.2, 35.6, 4.85, 0.28, 3.4, 0.16);
+        placeOnFace(coolEntries, 0, 42.4, 2.38, 0.24, 6.2, 0.18);
+      }
+
+      const brassTrim = registerSharedGeometry(mergeBufferGeometries(brassEntries));
+      const warmWindows = registerSharedGeometry(mergeBufferGeometries(warmEntries));
+      const coolWindows = registerSharedGeometry(mergeBufferGeometries(coolEntries));
+      unitBox.dispose();
+
+      resolve({ shell, brassTrim, warmWindows, coolWindows });
     }, undefined, reject);
   });
   return guardTowerModelPromise;
@@ -2288,6 +2408,11 @@ const prisonSprawlRadiusChunks = 14;
 const prisonGeometry = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cylinder: new THREE.CylinderGeometry(1, 1, 1, 10),
+  spire: (() => {
+    const geo = new THREE.CylinderGeometry(0.06, 0.72, 1, 4);
+    geo.rotateY(Math.PI * 0.25);
+    return geo;
+  })(),
   smoke: new THREE.SphereGeometry(1, 8, 6)
 };
 Object.values(prisonGeometry).forEach(geometry => sharedGeometries.add(geometry));
@@ -2580,7 +2705,7 @@ function createPrisonDistrict(cx, cz, terrainManager, reserveCenter = false) {
   const worldOriginZ = cz * CONFIG.chunkSize;
   const isReserved = (x, z, radius) => terrainManager.overlapsClearZone(worldOriginX + x, worldOriginZ + z, radius);
   const matrices = {
-    concrete: [], panel: [], pipe: [], dirtyPipe: [], lightWarm: [], lightCool: []
+    concrete: [], panel: [], brass: [], spire: [], pipe: [], dirtyPipe: [], lightWarm: [], lightCool: []
   };
   const dummy = new THREE.Object3D();
   const addInstance = (list, x, y, z, sx, sy, sz, rotationY = 0) => {
@@ -2625,38 +2750,64 @@ function createPrisonDistrict(cx, cz, terrainManager, reserveCenter = false) {
     if (reserveCenter && Math.hypot(x, z) < 92) continue;
     const width = 30 + seededRandom(seedBase + i * 43) * 16;
     const depth = 28 + seededRandom(seedBase + i * 53) * 16;
-    const height = 25 + seededRandom(seedBase + i * 61) * 48;
+    const height = 28 + seededRandom(seedBase + i * 61) * 50;
     if (isReserved(x, z, Math.hypot(width, depth) * 0.55)) continue;
-    addInstance(matrices.concrete, x, height * 0.5, z, width, height, depth);
-    addInstance(matrices.panel, x, height + 1.4, z, width + 2.2, 2.8, depth + 2.2);
-    for (const side of [-1, 1]) {
-      addInstance(matrices.panel, x + side * (width * 0.5 + 0.35), height * 0.54, z, 0.7, height * 0.76, depth * 0.76);
-    }
-    const ribCount = 3 + Math.floor(width / 16);
-    for (let rib = 0; rib < ribCount; rib++) {
-      const rx = x + THREE.MathUtils.lerp(-width * 0.38, width * 0.38, rib / Math.max(1, ribCount - 1));
-      addInstance(matrices.panel, rx, height * 0.54, z - depth * 0.5 - 0.32, 1.1, height * 0.72, 0.65);
-    }
-    const lightRows = Math.max(2, Math.floor((height - 8) / 12));
-    for (let row = 0; row < lightRows; row++) {
-      const lightY = 8 + row * 11;
-      for (const offsetX of [-width * 0.28, 0, width * 0.28]) {
-        const lightList = (row + i + Math.abs(cx + cz)) % 4 === 0 ? matrices.lightCool : matrices.lightWarm;
-        addInstance(lightList, x + offsetX, lightY, z - depth * 0.5 - 0.68, 4.5, 0.42, 0.28);
-        addInstance(lightList, x + offsetX, lightY, z + depth * 0.5 + 0.68, 4.5, 0.42, 0.28);
-      }
-      for (const offsetZ of [-depth * 0.25, depth * 0.25]) {
-        const lightList = (row + i + Math.abs(cx - cz)) % 5 === 0 ? matrices.lightCool : matrices.lightWarm;
-        addInstance(lightList, x - width * 0.5 - 0.68, lightY, z + offsetZ, 0.28, 0.42, 4.5);
-        addInstance(lightList, x + width * 0.5 + 0.68, lightY, z + offsetZ, 0.28, 0.42, 4.5);
-      }
-    }
-    addCollider(x, height * 0.5, z, width, height, depth);
-    if ((i + Math.abs(cx * 3 + cz)) % 3 === 0) addRadioTowerToRoof(group, x, height + 2.8, z, seedBase + i * 101);
 
-    const pipeY = height * 0.72;
-    for (let pipe = 0; pipe < 3; pipe++) {
-      addCylinder(pipe % 2 ? matrices.pipe : matrices.dirtyPipe, x - width * 0.5 - 1.1 - pipe * 1.25, pipeY + pipe * 1.15, z, 0.48, depth * 0.92, "z");
+    // Stepped Art Deco ziggurat silhouette: podium -> fluted shaft -> setback tier -> crown & spire
+    const podiumH = 4.6;
+    const setbackW = width * 0.68;
+    const setbackD = depth * 0.68;
+    const setbackH = Math.max(7, height * 0.24);
+    const crownW = width * 0.38;
+    const crownD = depth * 0.38;
+    const crownH = Math.max(4.5, height * 0.13);
+    const crownTop = height + setbackH + crownH;
+
+    addInstance(matrices.panel, x, podiumH * 0.5, z, width + 2.4, podiumH, depth + 2.4);
+    addInstance(matrices.brass, x, podiumH + 0.35, z, width + 3.0, 0.7, depth + 3.0);
+    addInstance(matrices.concrete, x, height * 0.5, z, width, height, depth);
+    addInstance(matrices.brass, x, height + 0.55, z, width + 1.8, 1.1, depth + 1.8);
+    addInstance(matrices.concrete, x, height + setbackH * 0.5, z, setbackW, setbackH, setbackD);
+    addInstance(matrices.brass, x, height + setbackH + 0.45, z, setbackW + 1.5, 0.9, setbackD + 1.5);
+    addInstance(matrices.panel, x, height + setbackH + crownH * 0.5, z, crownW, crownH, crownD);
+    addInstance(matrices.brass, x, crownTop + 0.35, z, crownW + 1.1, 0.7, crownD + 1.1);
+
+    // 4 stepped Art Deco corner pilasters rising past the roof into corner finials
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addInstance(matrices.panel, x + sx * (width * 0.5 - 0.5), height * 0.54, z + sz * (depth * 0.5 - 0.5), 2.4, height * 1.04, 2.4);
+      }
+    }
+    // Central vertical brass spine & stepped chevron crest on front/back facades
+    for (const side of [-1, 1]) {
+      addInstance(matrices.brass, x, height * 0.52, z + side * (depth * 0.5 + 0.35), 1.4, height * 0.92, 0.65);
+      addInstance(matrices.brass, x, height + setbackH * 0.45, z + side * (setbackD * 0.5 + 0.35), setbackW * 0.55, 0.85, 0.55);
+      addInstance(matrices.brass, x, height + setbackH * 0.72, z + side * (setbackD * 0.5 + 0.35), setbackW * 0.32, 0.85, 0.55);
+    }
+
+    // Continuous vertical glowing Art Deco window mullions (replaces ~45 small horizontal strips -> ~80% fewer tris)
+    const primaryLight = (i + Math.abs(cx + cz)) % 4 === 0 ? matrices.lightCool : matrices.lightWarm;
+    const accentLight = primaryLight === matrices.lightWarm ? matrices.lightCool : matrices.lightWarm;
+    const mullionH = Math.max(12, height - podiumH - 3.5);
+    const mullionY = podiumH + 1.8 + mullionH * 0.5;
+    for (const offsetX of [-width * 0.31, -width * 0.14, width * 0.14, width * 0.31]) {
+      addInstance(primaryLight, x + offsetX, mullionY, z - depth * 0.5 - 0.22, 0.68, mullionH, 0.24);
+      addInstance(primaryLight, x + offsetX, mullionY, z + depth * 0.5 + 0.22, 0.68, mullionH, 0.24);
+    }
+    for (const offsetZ of [-depth * 0.26, depth * 0.26]) {
+      addInstance(primaryLight, x - width * 0.5 - 0.22, mullionY, z + offsetZ, 0.24, mullionH, 0.68);
+      addInstance(primaryLight, x + width * 0.5 + 0.22, mullionY, z + offsetZ, 0.24, mullionH, 0.68);
+    }
+    // Crown lantern vertical slits on setback tier
+    addInstance(accentLight, x, height + setbackH * 0.5, z - setbackD * 0.5 - 0.22, 0.85, setbackH * 0.72, 0.24);
+    addInstance(accentLight, x, height + setbackH * 0.5, z + setbackD * 0.5 + 0.22, 0.85, setbackH * 0.72, 0.24);
+
+    addCollider(x, height * 0.5, z, width, height, depth);
+    if ((i + Math.abs(cx * 3 + cz)) % 3 === 0) {
+      addRadioTowerToRoof(group, x, crownTop + 0.7, z, seedBase + i * 101);
+    } else {
+      const spireH = 9 + seededRandom(seedBase + i * 79) * 11;
+      addInstance(matrices.spire, x, crownTop + 0.7 + spireH * 0.5, z, crownW * 0.48, spireH, crownD * 0.48);
     }
   }
 
@@ -2665,21 +2816,24 @@ function createPrisonDistrict(cx, cz, terrainManager, reserveCenter = false) {
   const bridgeY = 31 + ((Math.abs(cx * 3 + cz * 5)) % 3) * 4;
   const addBridge = axis => {
     const alongX = axis === "x";
-    addInstance(matrices.concrete, 0, bridgeY, 0, alongX ? 224 : 15, 4, alongX ? 15 : 224);
-    addInstance(matrices.panel, 0, bridgeY + 3.25, alongX ? -7.25 : 0, alongX ? 224 : 0.7, 2.5, alongX ? 0.7 : 224);
-    addInstance(matrices.panel, 0, bridgeY + 3.25, alongX ? 7.25 : 0, alongX ? 224 : 0.7, 2.5, alongX ? 0.7 : 224);
+    addInstance(matrices.panel, 0, bridgeY, 0, alongX ? 224 : 15, 3.8, alongX ? 15 : 224);
+    addInstance(matrices.brass, 0, bridgeY + 2.45, alongX ? -7.25 : 0, alongX ? 224 : 0.75, 1.35, alongX ? 0.75 : 224);
+    addInstance(matrices.brass, 0, bridgeY + 2.45, alongX ? 7.25 : 0, alongX ? 224 : 0.75, 1.35, alongX ? 0.75 : 224);
     for (const offset of [-82, -41, 0, 41, 82]) {
       const lightList = Math.abs(offset / 41 + cx - cz) % 3 === 0 ? matrices.lightWarm : matrices.lightCool;
-      addInstance(lightList, alongX ? offset : -6.35, bridgeY - 2.25, alongX ? -6.35 : offset, 3.4, 0.24, 0.42);
-      addInstance(lightList, alongX ? offset : 6.35, bridgeY - 2.25, alongX ? 6.35 : offset, 3.4, 0.24, 0.42);
+      addInstance(lightList, alongX ? offset : -6.35, bridgeY - 2.15, alongX ? -6.35 : offset, 4.2, 0.28, 0.42);
+      addInstance(lightList, alongX ? offset : 6.35, bridgeY - 2.15, alongX ? 6.35 : offset, 4.2, 0.28, 0.42);
     }
     for (const offset of [-82, -41, 0, 41, 82]) {
       if (offset === 0 || (reserveCenter && Math.abs(offset) < 58)) continue;
       const pierX = alongX ? offset : 0;
       const pierZ = alongX ? 0 : offset;
       if (isReserved(pierX, pierZ, 9)) continue;
-      addCylinder(matrices.concrete, alongX ? offset : -5.2, bridgeY * 0.5, alongX ? -5.2 : offset, 3.1, bridgeY, "y");
-      addCylinder(matrices.concrete, alongX ? offset : 5.2, bridgeY * 0.5, alongX ? 5.2 : offset, 3.1, bridgeY, "y");
+      // Stepped Art Deco square bridge pylons with brass capital collars (lower poly than cylinders)
+      addInstance(matrices.concrete, alongX ? offset : -5.2, bridgeY * 0.5, alongX ? -5.2 : offset, 4.6, bridgeY, 4.6);
+      addInstance(matrices.concrete, alongX ? offset : 5.2, bridgeY * 0.5, alongX ? 5.2 : offset, 4.6, bridgeY, 4.6);
+      addInstance(matrices.brass, alongX ? offset : -5.2, bridgeY - 2.4, alongX ? -5.2 : offset, 5.6, 1.1, 5.6);
+      addInstance(matrices.brass, alongX ? offset : 5.2, bridgeY - 2.4, alongX ? 5.2 : offset, 5.6, 1.1, 5.6);
     }
     addCollider(0, bridgeY, 0, alongX ? 224 : 15, 4, alongX ? 15 : 224);
   };
@@ -2692,10 +2846,19 @@ function createPrisonDistrict(cx, cz, terrainManager, reserveCenter = false) {
     const z = (seededRandom(seedBase + 227 + i) - 0.5) * 92;
     const height = 68 + seededRandom(seedBase + 239 + i) * 52;
     if (isReserved(x, z, 18)) continue;
-    addInstance(matrices.concrete, x, height * 0.5, z, 13, height, 13);
-    addInstance(matrices.panel, x, height - 5, z, 25, 12, 25);
-    addInstance(matrices.concrete, x, height + 2, z, 29, 2.2, 29);
-    addCollider(x, height * 0.5, z, 13, height, 13);
+    // Art Deco stepped obelisk landmark tower
+    addInstance(matrices.panel, x, 6, z, 21, 12, 21);
+    addInstance(matrices.brass, x, 12.5, z, 22.4, 1.1, 22.4);
+    addInstance(matrices.concrete, x, height * 0.5, z, 15, height, 15);
+    addInstance(matrices.brass, x, height * 0.72, z, 16.8, 1.1, 16.8);
+    addInstance(matrices.panel, x, height + 7, z, 10.5, 14, 10.5);
+    addInstance(matrices.brass, x, height + 14.5, z, 12.2, 1.2, 12.2);
+    addInstance(matrices.spire, x, height + 24, z, 6.2, 18, 6.2);
+    for (const side of [-1, 1]) {
+      addInstance(matrices.lightWarm, x, height * 0.5, z + side * 7.75, 0.75, height * 0.78, 0.25);
+      addInstance(matrices.lightCool, x + side * 7.75, height * 0.5, z, 0.25, height * 0.78, 0.75);
+    }
+    addCollider(x, height * 0.5, z, 15, height, 15);
   }
 
   if (!reserveCenter && seededRandom(seedBase + 307) > 0.56) {
@@ -2732,8 +2895,10 @@ function createPrisonDistrict(cx, cz, terrainManager, reserveCenter = false) {
     mesh.receiveShadow = true;
     group.add(mesh);
   };
-  buildInstances(prisonGeometry.box, materials.prisonConcrete, matrices.concrete, true);
-  buildInstances(prisonGeometry.box, materials.prisonPanel, matrices.panel, false);
+  buildInstances(prisonGeometry.box, materials.artDecoStone, matrices.concrete, true);
+  buildInstances(prisonGeometry.box, materials.artDecoPanel, matrices.panel, false);
+  buildInstances(prisonGeometry.box, materials.artDecoBrass, matrices.brass, false);
+  buildInstances(prisonGeometry.spire, materials.artDecoBrass, matrices.spire, false);
   buildInstances(prisonGeometry.cylinder, materials.prisonPipe, matrices.pipe, true);
   buildInstances(prisonGeometry.cylinder, materials.prisonPipeDirty, matrices.dirtyPipe, false);
   buildInstances(prisonGeometry.box, materials.facilityLightWarm, matrices.lightWarm, false);
@@ -2974,17 +3139,31 @@ function createFlatPrisonCompound(terrainManager) {
   const supplyPerimeterOffset = half + 20;
   const bridgePerimeterOffset = supplyPerimeterOffset + 50;
   const bridgeSpan = bridgePerimeterOffset * 2;
+  const bridgePierPositions = [];
+  const bridgeTrimMatrices = [];
+  const bridgeDummy = new THREE.Object3D();
   const addBridge = (line, alongX) => {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(alongX ? bridgeSpan : 17, 2.2, alongX ? 17 : bridgeSpan), materials.prisonConcrete);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(alongX ? bridgeSpan : 17, 2.2, alongX ? 17 : bridgeSpan), materials.artDecoPanel);
     deck.position.set(alongX ? 0 : line, 22, alongX ? line : 0);
     deck.castShadow = true;
     deck.receiveShadow = true;
     group.add(deck);
+    for (const railSide of [-8.2, 8.2]) {
+      bridgeDummy.position.set(alongX ? 0 : line + railSide, 23.45, alongX ? line + railSide : 0);
+      bridgeDummy.rotation.set(0, 0, 0);
+      bridgeDummy.scale.set(alongX ? bridgeSpan : 0.65, 0.85, alongX ? 0.65 : bridgeSpan);
+      bridgeDummy.updateMatrix();
+      bridgeTrimMatrices.push(bridgeDummy.matrix.clone());
+    }
     for (let along = -250; along <= 250; along += 50) {
-      const support = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 3.3, 21, 12), materials.prisonConcrete);
-      support.position.set(alongX ? along : line, 10.5, alongX ? line : along);
-      group.add(support);
-      terrainManager.registerDestructible(support, group, 3.5, {
+      const px = alongX ? along : line;
+      const pz = alongX ? line : along;
+      bridgePierPositions.push({ x: px, z: pz });
+      const collider = new THREE.Mesh(prisonGeometry.box, materials.collisionInvisible);
+      collider.position.set(px, 10.5, pz);
+      collider.scale.set(5.6, 21, 5.6);
+      group.add(collider);
+      terrainManager.registerDestructible(collider, group, 3.5, {
         indestructible: true,
         ignoreClearZone: true,
         preciseHit: true
@@ -2996,6 +3175,25 @@ function createFlatPrisonCompound(terrainManager) {
     addBridge(line, true);
     addBridge(line, false);
   }
+  const bridgePiers = new THREE.InstancedMesh(prisonGeometry.box, materials.artDecoStone, bridgePierPositions.length);
+  bridgePiers.frustumCulled = false;
+  bridgePierPositions.forEach(({ x, z }, index) => {
+    bridgeDummy.position.set(x, 10.5, z);
+    bridgeDummy.rotation.set(0, 0, 0);
+    bridgeDummy.scale.set(5.4, 21, 5.4);
+    bridgeDummy.updateMatrix();
+    bridgePiers.setMatrixAt(index, bridgeDummy.matrix);
+    bridgeDummy.position.set(x, 20.1, z);
+    bridgeDummy.scale.set(6.5, 1.1, 6.5);
+    bridgeDummy.updateMatrix();
+    bridgeTrimMatrices.push(bridgeDummy.matrix.clone());
+  });
+  bridgePiers.instanceMatrix.needsUpdate = true;
+  const bridgeBrass = new THREE.InstancedMesh(prisonGeometry.box, materials.artDecoBrass, bridgeTrimMatrices.length);
+  bridgeBrass.frustumCulled = false;
+  bridgeTrimMatrices.forEach((m, i) => bridgeBrass.setMatrixAt(i, m));
+  bridgeBrass.instanceMatrix.needsUpdate = true;
+  group.add(bridgePiers, bridgeBrass);
 
   const towerPositions = [];
   const towerLines = [-200, -100, 0, 100, 200];
@@ -3016,6 +3214,7 @@ function createFlatPrisonCompound(terrainManager) {
   loadGuardTowerModel().then(geometryParts => {
     const towerBatches = [
       [geometryParts.shell, materials.guardTowerShell, "GuardTower002Shells"],
+      [geometryParts.brassTrim, materials.artDecoBrass, "GuardTower002ArtDecoBrass"],
       [geometryParts.warmWindows, materials.facilityLightWarm, "GuardTower002WarmWindows"],
       [geometryParts.coolWindows, materials.facilityLightCool, "GuardTower002CoolWindows"]
     ];
@@ -7641,67 +7840,107 @@ function emergencyClearAroundTank() {
 
 function createDistantCity(colorHex) {
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0x101820, metalness: 0.82, roughness: 0.3 });
-  const accent = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.82 });
+  const accent = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
   const warning = new THREE.MeshBasicMaterial({ color: 0xff2b20, transparent: true, opacity: 0.9 });
+  const dummy = new THREE.Object3D();
+  const bodyEntries = [];
+  const brassEntries = [];
+  const accentEntries = [];
+  const warnEntries = [];
+  const push = (list, geo, x, y, z, sx, sy, sz) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    list.push({ geometry: geo, matrix: dummy.matrix.clone() });
+  };
   for (let i = 0; i < 11; i++) {
-    const h = 10 + seededRandom(i * 15) * 42;
-    const w = 5 + seededRandom(i * 17) * 6;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.2, w, h, 4), mat);
-    spire.position.set((i - 5) * 10, h * 0.5, seededRandom(i * 21) * 15);
-    spire.rotation.y = Math.PI * 0.25;
-    group.add(spire);
-    const band = new THREE.Mesh(new THREE.BoxGeometry(w * 1.05, 0.28, 0.16), i % 3 === 0 ? warning : accent);
-    band.position.set(spire.position.x, h * 0.62, spire.position.z - w * 0.58);
-    group.add(band);
+    const h = 14 + seededRandom(i * 15) * 42;
+    const w = 5.5 + seededRandom(i * 17) * 5.5;
+    const x = (i - 5) * 10;
+    const z = seededRandom(i * 21) * 15;
+    // Stepped Art Deco ziggurat + brass collar + tapered spire + vertical Art Deco light fin
+    push(bodyEntries, prisonGeometry.box, x, h * 0.42, z, w, h * 0.84, w);
+    push(bodyEntries, prisonGeometry.box, x, h * 0.92, z, w * 0.62, h * 0.18, w * 0.62);
+    push(brassEntries, prisonGeometry.box, x, h * 0.84, z, w * 1.08, 0.7, w * 1.08);
+    push(brassEntries, prisonGeometry.spire, x, h * 1.01 + h * 0.12, z, w * 0.38, h * 0.24, w * 0.38);
+    push(i % 3 === 0 ? warnEntries : accentEntries, prisonGeometry.box, x, h * 0.52, z - w * 0.53, 0.36, h * 0.68, 0.18);
   }
+  group.add(
+    new THREE.Mesh(mergeBufferGeometries(bodyEntries), materials.artDecoPanel),
+    new THREE.Mesh(mergeBufferGeometries(brassEntries), materials.artDecoBrass),
+    new THREE.Mesh(mergeBufferGeometries(accentEntries), accent)
+  );
+  if (warnEntries.length) group.add(new THREE.Mesh(mergeBufferGeometries(warnEntries), warning));
   return group;
 }
 
 function createBurningDystopianCity(seed) {
   const group = new THREE.Group();
-  const towerMat = new THREE.MeshStandardMaterial({ color: 0x171417, metalness: 0.45, roughness: 0.78 });
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xff5a19, transparent: true, opacity: 0.82 });
   const emberMat = new THREE.MeshBasicMaterial({ color: 0xffc35a, transparent: true, opacity: 0.75 });
+  const dummy = new THREE.Object3D();
+  const bodyEntries = [];
+  const brassEntries = [];
+  const redEntries = [];
+  const push = (list, geo, x, y, z, sx, sy, sz, rotZ = 0) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, 0, rotZ);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    list.push({ geometry: geo, matrix: dummy.matrix.clone() });
+  };
+  if (!createBurningDystopianCity.sharedGeo) {
+    createBurningDystopianCity.sharedGeo = {
+      flame: registerSharedGeometry(new THREE.ConeGeometry(1, 1, 5)),
+      ember: registerSharedGeometry(new THREE.SphereGeometry(1, 6, 4)),
+      smoke: registerSharedGeometry(new THREE.CylinderGeometry(1, 0.5, 1, 6, 1, true))
+    };
+  }
+  const { flame: flameGeo, ember: emberGeo, smoke: smokeGeo } = createBurningDystopianCity.sharedGeo;
 
   for (let i = 0; i < 14; i++) {
-    const h = 14 + seededRandom(seed + i * 13) * 52;
-    const w = 4 + seededRandom(seed + i * 7) * 7;
+    const h = 16 + seededRandom(seed + i * 13) * 50;
+    const w = 4.5 + seededRandom(seed + i * 7) * 6.5;
     const x = (i - 6.5) * 8 + (seededRandom(seed + i * 3) - 0.5) * 6;
     const z = (seededRandom(seed + i * 11) - 0.5) * 24;
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.32, w, h, 4), towerMat);
-    tower.position.set(x, h * 0.5, z);
-    tower.rotation.y = Math.PI * 0.25;
-    tower.rotation.z = (seededRandom(seed + i * 17) - 0.5) * 0.14;
-    tower.castShadow = true;
-    group.add(tower);
+    const tilt = (seededRandom(seed + i * 17) - 0.5) * 0.1;
 
-    const warningBand = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.22, 0.14), materials.redEye);
-    warningBand.position.set(x, h * 0.68, z - w * 0.55);
-    group.add(warningBand);
+    push(bodyEntries, prisonGeometry.box, x, h * 0.42, z, w, h * 0.84, w, tilt);
+    push(bodyEntries, prisonGeometry.box, x, h * 0.91, z, w * 0.6, h * 0.18, w * 0.6, tilt);
+    push(brassEntries, prisonGeometry.box, x, h * 0.84, z, w * 1.08, 0.65, w * 1.08, tilt);
+    push(brassEntries, prisonGeometry.spire, x, h * 1.08, z, w * 0.34, h * 0.18, w * 0.34, tilt);
+    push(redEntries, prisonGeometry.box, x, h * 0.56, z - w * 0.53, 0.34, h * 0.58, 0.18, tilt);
 
     if (seededRandom(seed + i * 19) > 0.28) {
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(w * 0.45, 5 + seededRandom(seed + i * 23) * 7, 7), flameMat);
-      flame.position.set(x, h + flame.geometry.parameters.height * 0.32, z);
+      const fh = 5 + seededRandom(seed + i * 23) * 7;
+      const flame = new THREE.Mesh(flameGeo, flameMat);
+      flame.scale.set(w * 0.45, fh, w * 0.45);
+      flame.position.set(x, h + fh * 0.32, z);
       flame.rotation.y = seededRandom(seed + i * 29) * Math.PI;
       group.add(flame);
 
-      const ember = new THREE.Mesh(new THREE.SphereGeometry(w * 0.26, 8, 6), emberMat);
+      const ember = new THREE.Mesh(emberGeo, emberMat);
+      ember.scale.setScalar(w * 0.26);
       ember.position.set(x + (seededRandom(seed + i * 31) - 0.5) * 2, h + 1.6, z);
       group.add(ember);
     }
 
     if (seededRandom(seed + i * 37) > 0.35) {
-      const smoke = new THREE.Mesh(
-        new THREE.CylinderGeometry(w * 0.7, w * 0.35, 20 + seededRandom(seed + i * 41) * 18, 8, 1, true),
-        materials.smoke
-      );
-      smoke.position.set(x + (seededRandom(seed + i * 43) - 0.5) * 5, h + smoke.geometry.parameters.height * 0.45, z);
+      const sh = 20 + seededRandom(seed + i * 41) * 18;
+      const smoke = new THREE.Mesh(smokeGeo, materials.smoke);
+      smoke.scale.set(w * 0.7, sh, w * 0.7);
+      smoke.position.set(x + (seededRandom(seed + i * 43) - 0.5) * 5, h + sh * 0.45, z);
       smoke.rotation.z = (seededRandom(seed + i * 47) - 0.5) * 0.35;
       group.add(smoke);
     }
   }
 
+  group.add(
+    new THREE.Mesh(mergeBufferGeometries(bodyEntries), materials.artDecoPanel),
+    new THREE.Mesh(mergeBufferGeometries(brassEntries), materials.artDecoBrass),
+    new THREE.Mesh(mergeBufferGeometries(redEntries), materials.redEye)
+  );
   return group;
 }
 
@@ -8433,13 +8672,13 @@ function createDetentionBlock() {
     return mesh;
   };
 
-  addBlock(38, 29, 22, 0, 14.5, 0);
-  addBlock(42, 2.2, 24, 0, 1.1, 0, materials.architectureVent);
-  addBlock(42, 2.4, 24, 0, 28.5, 0, materials.architectureVent);
+  addBlock(38, 29, 22, 0, 14.5, 0, materials.artDecoStone);
+  addBlock(42, 2.2, 24, 0, 1.1, 0, materials.artDecoPanel);
+  addBlock(42, 2.4, 24, 0, 28.5, 0, materials.artDecoBrass);
   for (const x of [-18.5, -6.5, 6.5, 18.5]) {
     const height = Math.abs(x) < 10 ? 34 : 31;
-    addBlock(4.2, height, 24.5, x, height * 0.5, -0.6);
-    addBlock(5.2, 2.2, 25.2, x, height - 1.1, -0.6, materials.architectureVent);
+    addBlock(4.2, height, 24.5, x, height * 0.5, -0.6, materials.artDecoPanel);
+    addBlock(5.2, 2.0, 25.2, x, height - 1.0, -0.6, materials.artDecoBrass);
   }
 
   const createBarredWindow = (width = 4.4, height = 6.8) => {
