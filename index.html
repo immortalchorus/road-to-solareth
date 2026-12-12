@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>//PRISON PLANET PROTOCOL//</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css?v=modes-soundtrack-1">
+    <link rel="stylesheet" href="style.css?v=track-switch-1">
   </head>
   <body>
     <main id="game">
@@ -233,6 +233,11 @@
         <button id="pause-button" type="button" aria-pressed="false">Pause Game</button>
         <button id="instructions-button" type="button" aria-expanded="false" aria-controls="instructions">Instructions</button>
         <button id="music-button" type="button">Sound Off</button>
+        <div id="hud-track-panel" aria-label="Soundtrack track selector">
+          <button id="hud-track-prev" type="button" title="Previous track" aria-label="Previous track">&#9664;</button>
+          <select id="hud-track-select" aria-label="Select soundtrack track"></select>
+          <button id="hud-track-next" type="button" title="Next track" aria-label="Next track">&#9654;</button>
+        </div>
         <label id="rotor-volume-panel" for="rotor-volume">
           <span>Rotor Noise</span>
           <input id="rotor-volume" type="range" min="0" max="100" value="80" step="1">
@@ -250,7 +255,7 @@
     <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/MTLLoader.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
-    <script src="main.js?v=modes-soundtrack-1"></script>
+    <script src="main.js?v=track-switch-1"></script>
   </body>
 </html>
 
