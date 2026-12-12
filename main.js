@@ -783,8 +783,10 @@ function getGameModeLabel(mode = gameMode) {
 function syncGameModeUI() {
   if (!gameModeSelect) return;
   const val = gameModeSelect.value;
-  if (playButton) playButton.textContent = val === "soundtrack" ? "LISTEN" : "PLAY";
-  if (soundtrackModeSwitch && val !== "soundtrack") soundtrackModeSwitch.value = val;
+  const isMediaMode = val === "soundtrack";
+  if (playButton) playButton.textContent = isMediaMode ? "MEDIA\nPLAYER" : "PLAY";
+  if (playLaunch) playLaunch.classList.toggle("media-mode", isMediaMode);
+  if (soundtrackModeSwitch && !isMediaMode) soundtrackModeSwitch.value = val;
   try {
     window.localStorage.setItem("hovertank-game-mode", val);
   } catch (_) {

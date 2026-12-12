@@ -533,6 +533,30 @@ body {
   cursor: wait;
 }
 
+#play-launch.media-mode #play-coin,
+#play-launch.media-mode #coin-slot {
+  opacity: 0;
+}
+
+#play-launch.media-mode #play-button {
+  border-color: #ffcf75;
+  background: rgba(26, 17, 7, 0.92);
+  box-shadow: 0 0 24px rgba(255, 190, 83, 0.45), inset 0 0 18px rgba(255, 160, 48, 0.2);
+  color: #fff4d8;
+  font-size: 16px;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  white-space: pre-line;
+}
+
+#play-launch.media-mode #play-button:hover,
+#play-launch.media-mode #play-button:focus-visible {
+  border-color: #ffffff;
+  background: rgba(68, 42, 12, 0.94);
+  box-shadow: 0 0 30px rgba(255, 207, 117, 0.72);
+  outline-color: rgba(255, 207, 117, 0.78);
+}
+
 #crosshair,
 #hit-marker {
   position: fixed;
