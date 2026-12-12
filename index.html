@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>//PRISON PLANET PROTOCOL//</title>
+    <title>Hovertank</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css?v=splash-mp3-1">
+    <link rel="stylesheet" href="style.css?v=hovertank-mp3-1">
   </head>
   <body>
     <main id="game">
@@ -60,6 +60,7 @@
             <div><kbd>F1 / F2 / F3</kbd><span>Missile range</span></div>
             <div><kbd>F5</kbd><span>50% turn speed</span></div>
             <div><kbd>F6</kbd><span>Double drive speed</span></div>
+            <div><kbd>F8</kbd><span>Surveillance strike</span></div>
             <div><kbd>G</kbd><span>Toggle scan grid</span></div>
             <div><kbd>P / Shift + P</kbd><span>Autopilot / phase</span></div>
             <div><kbd>Shift+←→</kbd><span>Turn turret</span></div>
@@ -71,18 +72,32 @@
             <div><kbd>7</kbd><span>Wingmen resupply</span></div>
             <div><kbd>Esc</kbd><span>Clear nearby obstacles</span></div>
           </section>
-          <label id="music-ammo-balance-panel" for="music-ammo-balance">
-            <span class="balance-title">Music/Ammo Balance</span>
-            <span class="balance-endpoint">Music</span>
-            <input id="music-ammo-balance" type="range" min="0" max="100" value="50" step="1">
-            <span class="balance-endpoint">Ammo FX</span>
-            <output id="music-ammo-balance-value" for="music-ammo-balance">50% / 50%</output>
-          </label>
+          <div id="splash-left-stack">
+            <section id="pilot-profile-panel" aria-label="Pilot profile">
+              <label for="pilot-profile-select">Pilot Profile</label>
+              <select id="pilot-profile-select"></select>
+              <label class="visually-hidden" for="pilot-call-sign">Call sign</label>
+              <input id="pilot-call-sign" type="text" maxlength="16" autocomplete="nickname" placeholder="CALL SIGN">
+              <div class="profile-actions">
+                <button id="new-profile-button" type="button" title="Create pilot profile">New</button>
+                <button id="rename-profile-button" type="button" title="Rename pilot profile">Rename</button>
+                <button id="delete-profile-button" type="button" title="Delete pilot profile">Delete</button>
+              </div>
+            </section>
+            <label id="music-ammo-balance-panel" for="music-ammo-balance">
+              <span class="balance-title">Music/Ammo Balance</span>
+              <span class="balance-endpoint">Music</span>
+              <input id="music-ammo-balance" type="range" min="0" max="100" value="50" step="1">
+              <span class="balance-endpoint">Ammo FX</span>
+              <output id="music-ammo-balance-value" for="music-ammo-balance">50% / 50%</output>
+            </label>
+          </div>
           <div id="splash-settings-stack">
             <label id="game-mode-panel" for="game-mode">
               <span>Game mode</span>
               <select id="game-mode">
                 <option value="standard">Standard mission</option>
+                <option value="standard-sniper">Standard Mission: Airborne Sniper</option>
                 <option value="bootcamp">Dogfight Bootcamp</option>
                 <option value="cockpit">Cockpit Dogfight</option>
               </select>
@@ -126,7 +141,9 @@
         </div>
         <div id="status">Metallic orbs watch the red waste.</div>
       </section>
+      <div id="supply-altitude-advisor" role="status" aria-live="polite" hidden></div>
 
+      <div id="top-right-hud">
       <section id="hit-points-panel" aria-live="polite">
         <span class="hit-points-label">REMAINING HIT POINTS</span>
         <span id="hit-points">300 / 300</span>
@@ -138,6 +155,35 @@
         <span id="wingman-1-status">WINGMAN 1  150 HP | PATROL</span>
         <span id="wingman-2-status">WINGMAN 2  150 HP | PATROL</span>
       </section>
+      <section id="live-score-panel" aria-live="polite">
+        <span>RUNNING SCORE</span>
+        <strong id="live-score">0</strong>
+      </section>
+      <section id="altitude-panel" aria-live="polite">
+        <span>ALTITUDE</span>
+        <strong id="altitude-readout">0 m</strong>
+      </section>
+      </div>
+
+      <dialog id="profile-config-dialog">
+        <form method="dialog" id="profile-config-form">
+          <h2>Create Pilot Profile</h2>
+          <label for="profile-config-call-sign">Call sign</label>
+          <input id="profile-config-call-sign" type="text" maxlength="16" autocomplete="nickname" required>
+          <fieldset>
+            <legend>Save these preferences</legend>
+            <label><input type="checkbox" name="audio" checked> Audio balance and volumes</label>
+            <label><input type="checkbox" name="weapons" checked> Missile range and cannon pitch</label>
+            <label><input type="checkbox" name="flight" checked> Steering and speed modes</label>
+            <label><input type="checkbox" name="display" checked> Grid, sonar, and camera</label>
+            <label><input type="checkbox" name="mode" checked> Selected game mode</label>
+          </fieldset>
+          <div class="profile-dialog-actions">
+            <button value="cancel" type="button" id="cancel-profile-button">Cancel</button>
+            <button value="create" type="submit">Create Profile</button>
+          </div>
+        </form>
+      </dialog>
 
       <div id="crosshair" aria-hidden="true"><i></i><b></b></div>
       <div id="hit-marker" aria-hidden="true"></div>
@@ -212,6 +258,9 @@
             <div><dt>Wingmen survival bonus</dt><dd id="stat-wingman-bonus">+10,000</dd></div>
             <div><dt>Missiles fired</dt><dd id="stat-missiles-fired">0</dd></div>
             <div><dt>Missile hits</dt><dd id="stat-missile-hits">0</dd></div>
+            <div><dt>Bomb payloads dropped</dt><dd id="stat-bomb-payloads">0</dd></div>
+            <div><dt>Bomb-confirmed kills</dt><dd id="stat-bomb-kills">0</dd></div>
+            <div><dt>Bomb damage</dt><dd id="stat-bomb-damage">0</dd></div>
             <div><dt>Accuracy</dt><dd id="stat-accuracy">0%</dd></div>
             <div><dt>Accuracy multiplier</dt><dd id="stat-multiplier">x0.50</dd></div>
             <div><dt>Longest shot</dt><dd id="stat-longest">0 m</dd></div>
@@ -248,19 +297,19 @@
           <input id="rotor-volume" type="range" min="0" max="100" value="80" step="1">
           <output id="rotor-volume-value" for="rotor-volume">80%</output>
         </label>
-        <section id="fuel-panel" aria-live="polite"><div>Fuel <span id="fuel">1000</span></div><div>Ammo <span id="ammo">1000</span></div><div>Missiles <span id="missiles">4</span></div></section>
+        <section id="fuel-panel" aria-live="polite"><div>Fuel <span id="fuel">1000</span></div><div>Ammo <span id="ammo">1000</span></div><div>Missiles <span id="missiles">4</span></div><div>Pitch <span id="cannon-pitch">+0.0&deg;</span></div></section>
       </div>
 
       <aside id="instructions" hidden>
         <strong>Tank Driver</strong>
-        <span>Arrow keys drive; diagonal steering banks the tank automatically. F5 toggles 50% precision turning; F6 toggles doubled forward and reverse speed. Hold F to climb; release F to hold altitude. Hold Shift + F to freefall; release either key to hover at the current altitude. P toggles autopilot; Shift + P changes its altitude phase. Space drops bombs; 1 toggles bombing sonar; 2 toggles nose-down attack attitude; M launches rack missiles. F1/F2/F3 select missile range; G toggles the tactical grid. Shift + Left/Right yaws turret. Y + Up/Down elevates cannon. V centers the turret; Shift + V preserves pitch. Ctrl fires; hold Z for seeking ammo. Heavy fire calls Wingman 1 and Wingman 2 into formation. Press 5 to order them home and 7 to authorize fuel and missile resupply. Tab toggles camera height. Escape clears nearby obstacles.</span>
+        <span>Arrow keys drive; diagonal steering banks the tank automatically. F5 toggles 50% precision turning; F6 toggles doubled forward and reverse speed. Hold F to climb; release F to hold altitude. Hold Shift + F to freefall; release either key to hover at the current altitude. P toggles autopilot; Shift + P changes its altitude phase. Space drops bombs; 1 toggles bombing sonar; 2 toggles nose-down attack attitude; M launches rack missiles. F1/F2/F3 select missile range; F8 triggers a surveillance strike with three or more laser locks; G toggles the tactical grid. Shift + Left/Right yaws turret. Y + Up/Down elevates cannon. V centers the turret; Shift + V preserves pitch. Ctrl fires; hold Z for seeking ammo. Heavy fire calls Wingman 1 and Wingman 2 into formation. Press 5 to order them home and 7 to authorize fuel and missile resupply. Tab toggles camera height. Escape clears nearby obstacles.</span>
       </aside>
     </main>
 
     <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/MTLLoader.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
-    <script src="main.js?v=splash-mp3-2"></script>
+    <script src="main.js?v=hovertank-mp3-1"></script>
   </body>
 </html>
 
