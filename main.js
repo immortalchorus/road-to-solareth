@@ -190,23 +190,22 @@ const rotorVolumeValue = document.querySelector("#rotor-volume-value");
 const splashRotorVolumeControl = document.querySelector("#splash-rotor-volume");
 const splashRotorVolumeValue = document.querySelector("#splash-rotor-volume-value");
 const gameModeSelect = document.querySelector("#game-mode");
-const soundtrackPlayerPanel = document.querySelector("#soundtrack-player");
-const soundtrackNowPlaying = document.querySelector("#soundtrack-now-playing");
-const soundtrackElapsed = document.querySelector("#soundtrack-elapsed");
-const soundtrackDuration = document.querySelector("#soundtrack-duration");
-const soundtrackSeek = document.querySelector("#soundtrack-seek");
-const soundtrackPrevButton = document.querySelector("#soundtrack-prev");
-const soundtrackToggleButton = document.querySelector("#soundtrack-toggle");
-const soundtrackNextButton = document.querySelector("#soundtrack-next");
-const soundtrackList = document.querySelector("#soundtrack-list");
-const soundtrackModeSwitch = document.querySelector("#soundtrack-mode-switch");
-const soundtrackLaunchGameButton = document.querySelector("#soundtrack-launch-game");
-const soundtrackBackButton = document.querySelector("#soundtrack-back-button");
+const splashMusicBar = document.querySelector("#splash-music-bar");
+const splashTrackPrev = document.querySelector("#splash-track-prev");
+const splashTrackPlay = document.querySelector("#splash-track-play");
+const splashTrackStop = document.querySelector("#splash-track-stop");
+const splashTrackNext = document.querySelector("#splash-track-next");
+const splashTrackSelect = document.querySelector("#splash-track-select");
+const splashTrackElapsed = document.querySelector("#splash-track-elapsed");
+const splashTrackSeek = document.querySelector("#splash-track-seek");
+const splashTrackDuration = document.querySelector("#splash-track-duration");
+const splashTrackShuffle = document.querySelector("#splash-track-shuffle");
+const splashTrackRepeat = document.querySelector("#splash-track-repeat");
+const splashTrackMute = document.querySelector("#splash-track-mute");
 const hudTrackSelect = document.querySelector("#hud-track-select");
 const hudTrackPrev = document.querySelector("#hud-track-prev");
 const hudTrackNext = document.querySelector("#hud-track-next");
-let soundtrackModeActive = false;
-let soundtrackSeeking = false;
+let splashTrackSeeking = false;
 const missileRangeControl = document.querySelector("#missile-range");
 const missileRangeValue = document.querySelector("#missile-range-value");
 const commsVolumeControl = document.querySelector("#comms-volume");
@@ -697,7 +696,7 @@ function isFormControlFocused(target) {
 
 window.addEventListener("resize", onResize);
 window.addEventListener("keydown", event => {
-  if (isFormControlFocused(event.target) || !gameStarted || gamePaused || soundtrackModeActive) return;
+  if (isFormControlFocused(event.target) || !gameStarted || gamePaused) return;
   const gameKey = gameKeyCodes.has(event.code);
   const elevationKey = event.code === "KeyY" || (input.KeyY && ["ArrowUp", "ArrowDown"].includes(event.code));
   if (gameKey || elevationKey) {
@@ -733,7 +732,7 @@ window.addEventListener("keydown", event => {
   if (event.code === "Escape") emergencyClearAroundTank();
 }, true);
 window.addEventListener("keyup", event => {
-  if (isFormControlFocused(event.target) || !gameStarted || gamePaused || soundtrackModeActive) return;
+  if (isFormControlFocused(event.target) || !gameStarted || gamePaused) return;
   if (gameKeyCodes.has(event.code)) {
     event.preventDefault();
     event.stopPropagation();
@@ -776,17 +775,12 @@ function isDogfightMode() {
 function getGameModeLabel(mode = gameMode) {
   if (mode === "cockpit") return "Cockpit Dogfight";
   if (mode === "bootcamp") return "Dogfight";
-  if (mode === "soundtrack") return "Soundtrack";
   return "Standard";
 }
 
 function syncGameModeUI() {
   if (!gameModeSelect) return;
   const val = gameModeSelect.value;
-  const isMediaMode = val === "soundtrack";
-  if (playButton) playButton.textContent = isMediaMode ? "MEDIA\nPLAYER" : "PLAY";
-  if (playLaunch) playLaunch.classList.toggle("media-mode", isMediaMode);
-  if (soundtrackModeSwitch && !isMediaMode) soundtrackModeSwitch.value = val;
   try {
     window.localStorage.setItem("hovertank-game-mode", val);
   } catch (_) {
@@ -797,7 +791,7 @@ function syncGameModeUI() {
 if (gameModeSelect) {
   try {
     const savedMode = window.localStorage.getItem("hovertank-game-mode");
-    if (savedMode && ["standard", "bootcamp", "cockpit", "soundtrack"].includes(savedMode)) {
+    if (savedMode && ["standard", "bootcamp", "cockpit"].includes(savedMode)) {
       gameModeSelect.value = savedMode;
     }
   } catch (_) {
@@ -814,128 +808,148 @@ function formatTrackTime(seconds) {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function renderSoundtrackList() {
-  if (!soundtrackList || !audio) return;
-  soundtrackList.innerHTML = "";
-  audio.playlist.forEach((track, index) => {
-    const li = document.createElement("li");
-    if (index === audio.currentTrackIndex) li.classList.add("active");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.innerHTML = `<span>${track.title}</span><span>${index === audio.currentTrackIndex ? "PLAYING" : ""}</span>`;
-    btn.addEventListener("click", () => {
-      audio.playTrackByIndex(index);
-      updateSoundtrackPlayerUI();
+function populateTrackSelects() {
+  if (!audio) return;
+  const targets = [splashTrackSelect, hudTrackSelect];
+  for (const select of targets) {
+    if (!select) continue;
+    select.innerHTML = "";
+    audio.playlist.forEach((track, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = track.title;
+      select.appendChild(option);
     });
-    li.appendChild(btn);
-    soundtrackList.appendChild(li);
+    select.value = String(audio.currentTrackIndex);
+  }
+}
+
+function syncTrackSelects() {
+  if (!audio) return;
+  const value = String(audio.currentTrackIndex);
+  if (splashTrackSelect) splashTrackSelect.value = value;
+  if (hudTrackSelect) hudTrackSelect.value = value;
+}
+
+function updateSplashMusicBarUI() {
+  if (!audio) return;
+  syncTrackSelects();
+  const isPlaying = !audio.music.paused && !audio.music.ended;
+  if (splashMusicBar) splashMusicBar.classList.toggle("playing", isPlaying);
+  if (splashTrackPlay) {
+    splashTrackPlay.classList.toggle("playing", isPlaying);
+    splashTrackPlay.title = isPlaying ? "Pause" : "Play";
+    splashTrackPlay.setAttribute("aria-label", isPlaying ? "Pause soundtrack" : "Play soundtrack");
+  }
+  if (splashTrackElapsed && !splashTrackSeeking) {
+    splashTrackElapsed.textContent = formatTrackTime(audio.music.currentTime);
+  }
+  if (splashTrackDuration) {
+    splashTrackDuration.textContent = formatTrackTime(audio.music.duration);
+  }
+  if (splashTrackSeek && !splashTrackSeeking) {
+    const duration = audio.music.duration;
+    splashTrackSeek.value = Number.isFinite(duration) && duration > 0
+      ? String(Math.round((audio.music.currentTime / duration) * 1000))
+      : "0";
+  }
+  if (splashTrackShuffle) {
+    splashTrackShuffle.classList.toggle("active", audio.shuffle);
+    splashTrackShuffle.setAttribute("aria-pressed", String(audio.shuffle));
+    splashTrackShuffle.title = audio.shuffle ? "Shuffle: On" : "Shuffle: Off";
+  }
+  if (splashTrackRepeat) {
+    const mode = audio.repeatMode;
+    const label = mode === "one" ? "Repeat: One" : mode === "all" ? "Repeat: All" : "Repeat: Off";
+    splashTrackRepeat.dataset.mode = mode;
+    splashTrackRepeat.classList.toggle("active", mode !== "off");
+    splashTrackRepeat.title = label;
+    splashTrackRepeat.setAttribute("aria-label", label);
+  }
+  if (splashTrackMute) {
+    const isMuted = Boolean(audio.muted || audio.music.muted);
+    splashTrackMute.classList.toggle("muted", isMuted);
+    splashTrackMute.setAttribute("aria-pressed", String(isMuted));
+    splashTrackMute.title = isMuted ? "Unmute" : "Mute";
+  }
+}
+
+if (splashTrackPrev) {
+  splashTrackPrev.addEventListener("click", () => {
+    if (!audio) return;
+    audio.prevTrack();
+    updateSplashMusicBarUI();
   });
 }
-
-function populateHudTrackSelect() {
-  if (!hudTrackSelect || !audio) return;
-  hudTrackSelect.innerHTML = "";
-  audio.playlist.forEach((track, index) => {
-    const option = document.createElement("option");
-    option.value = String(index);
-    option.textContent = track.title;
-    hudTrackSelect.appendChild(option);
+if (splashTrackPlay) {
+  splashTrackPlay.addEventListener("click", () => {
+    if (!audio) return;
+    audio.togglePlayPause();
+    updateSplashMusicBarUI();
   });
-  hudTrackSelect.value = String(audio.currentTrackIndex);
 }
-
-function syncHudTrackSelect() {
-  if (hudTrackSelect && audio) hudTrackSelect.value = String(audio.currentTrackIndex);
+if (splashTrackStop) {
+  splashTrackStop.addEventListener("click", () => {
+    if (!audio) return;
+    audio.stopAndReset();
+    updateSplashMusicBarUI();
+  });
 }
-
-function updateSoundtrackPlayerUI() {
-  if (!audio || !soundtrackPlayerPanel) return;
-  syncHudTrackSelect();
-  if (soundtrackNowPlaying) soundtrackNowPlaying.textContent = audio.currentTrack.title;
-  if (soundtrackToggleButton) soundtrackToggleButton.textContent = audio.music.paused ? "Play" : "Pause";
-  if (soundtrackElapsed) soundtrackElapsed.textContent = formatTrackTime(audio.music.currentTime);
-  if (soundtrackDuration) soundtrackDuration.textContent = formatTrackTime(audio.music.duration);
-  if (soundtrackSeek && !soundtrackSeeking && Number.isFinite(audio.music.duration) && audio.music.duration > 0) {
-    soundtrackSeek.value = String(Math.round((audio.music.currentTime / audio.music.duration) * 1000));
-  }
-  if (soundtrackList) {
-    const items = soundtrackList.querySelectorAll("li");
-    items.forEach((li, index) => {
-      const active = index === audio.currentTrackIndex;
-      li.classList.toggle("active", active);
-      const badge = li.querySelector("span:last-child");
-      if (badge) badge.textContent = active ? (audio.music.paused ? "PAUSED" : "PLAYING") : "";
-    });
-  }
+if (splashTrackNext) {
+  splashTrackNext.addEventListener("click", () => {
+    if (!audio) return;
+    audio.nextTrack();
+    updateSplashMusicBarUI();
+  });
 }
-
-function openSoundtrackPlayer() {
-  soundtrackModeActive = true;
-  gameMode = "soundtrack";
-  splashScreen.hidden = true;
-  if (soundtrackPlayerPanel) soundtrackPlayerPanel.hidden = false;
-  playButton.disabled = false;
-  playLaunch.classList.remove("depositing");
-  renderSoundtrackList();
-  audio.playTrackByIndex(audio.currentTrackIndex);
-  updateSoundtrackPlayerUI();
+if (splashTrackSelect) {
+  splashTrackSelect.addEventListener("change", () => {
+    if (!audio) return;
+    audio.playTrackByIndex(Number(splashTrackSelect.value));
+    updateSplashMusicBarUI();
+  });
 }
-
-function closeSoundtrackPlayer(returnToTitle = true) {
-  soundtrackModeActive = false;
-  if (soundtrackPlayerPanel) soundtrackPlayerPanel.hidden = true;
-  if (audio) audio.stopMusic();
-  if (returnToTitle) {
-    splashScreen.hidden = false;
-    playButton.disabled = false;
-    playLaunch.classList.remove("depositing");
-    syncGameModeUI();
-  }
-}
-
-if (soundtrackPrevButton) soundtrackPrevButton.addEventListener("click", () => { audio.prevTrack(); updateSoundtrackPlayerUI(); });
-if (soundtrackNextButton) soundtrackNextButton.addEventListener("click", () => { audio.nextTrack(); updateSoundtrackPlayerUI(); });
-if (soundtrackToggleButton) soundtrackToggleButton.addEventListener("click", () => { audio.togglePlayPause(); updateSoundtrackPlayerUI(); });
-if (soundtrackSeek) {
-  const applySeek = (shouldPlay = false) => {
-    if (audio && Number.isFinite(audio.music.duration) && audio.music.duration > 0) {
-      audio.music.currentTime = (Number(soundtrackSeek.value) / 1000) * audio.music.duration;
-      if (shouldPlay && audio.music.paused) audio.music.play().catch(() => {});
-      updateSoundtrackPlayerUI();
+if (splashTrackSeek) {
+  const applySplashSeek = (shouldPlay = false) => {
+    if (!audio || !Number.isFinite(audio.music.duration) || audio.music.duration <= 0) return;
+    const targetTime = (Number(splashTrackSeek.value) / 1000) * audio.music.duration;
+    audio.music.currentTime = targetTime;
+    if (splashTrackElapsed) splashTrackElapsed.textContent = formatTrackTime(targetTime);
+    if (shouldPlay && audio.music.paused) {
+      audio.setMusicAmmoBalance(audio.musicAmmoBalance);
+      audio.music.play().catch(() => {});
     }
+    updateSplashMusicBarUI();
   };
-  soundtrackSeek.addEventListener("pointerdown", () => { soundtrackSeeking = true; });
-  soundtrackSeek.addEventListener("input", () => applySeek(false));
-  soundtrackSeek.addEventListener("change", () => {
-    soundtrackSeeking = false;
-    applySeek(true);
+  splashTrackSeek.addEventListener("pointerdown", () => { splashTrackSeeking = true; });
+  splashTrackSeek.addEventListener("pointerup", () => { splashTrackSeeking = false; });
+  splashTrackSeek.addEventListener("pointercancel", () => { splashTrackSeeking = false; });
+  splashTrackSeek.addEventListener("blur", () => { splashTrackSeeking = false; });
+  splashTrackSeek.addEventListener("input", () => applySplashSeek(false));
+  splashTrackSeek.addEventListener("change", () => {
+    splashTrackSeeking = false;
+    applySplashSeek(true);
   });
 }
-if (soundtrackBackButton) {
-  soundtrackBackButton.addEventListener("click", () => closeSoundtrackPlayer(true));
+if (splashTrackShuffle) {
+  splashTrackShuffle.addEventListener("click", () => {
+    if (!audio) return;
+    audio.toggleShuffle();
+    updateSplashMusicBarUI();
+  });
 }
-if (soundtrackLaunchGameButton) {
-  soundtrackLaunchGameButton.addEventListener("click", () => {
-    const chosen = soundtrackModeSwitch ? soundtrackModeSwitch.value : "standard";
-    soundtrackModeActive = false;
-    if (soundtrackPlayerPanel) soundtrackPlayerPanel.hidden = true;
-    if (gameModeSelect) gameModeSelect.value = chosen;
-    syncGameModeUI();
-    configureSessionMode(chosen);
-    gameStarted = true;
-    launchSequenceActive = false;
-    splashScreen.hidden = true;
-    clock.getDelta();
-    const missionStartedAt = performance.now();
-    missionEndsAt = missionStartedAt + CONFIG.sessionDuration * 1000;
-    sessionTimeRemaining = CONFIG.sessionDuration;
-    if (audio) {
-      audio.continueIntoGameplay();
-      hud.status.textContent = isDogfightMode()
-        ? `${audio.currentTrack.title} signal acquired. ${gameMode === "cockpit" ? "Cockpit Dogfight" : "Dogfight Bootcamp"} active.`
-        : `${audio.currentTrack.title} signal acquired. Reach Solareth.`;
-      statusTimer = 4;
-    }
+if (splashTrackRepeat) {
+  splashTrackRepeat.addEventListener("click", () => {
+    if (!audio) return;
+    audio.cycleRepeatMode();
+    updateSplashMusicBarUI();
+  });
+}
+if (splashTrackMute) {
+  splashTrackMute.addEventListener("click", () => {
+    if (!audio) return;
+    audio.toggleSplashMute();
+    updateSplashMusicBarUI();
   });
 }
 if (hudTrackSelect) {
@@ -989,23 +1003,41 @@ function configureSessionMode(selectedMode) {
 }
 
 async function startSelectedGameMode(selectedMode) {
-  if (selectedMode === "soundtrack") {
-    openSoundtrackPlayer();
-    return;
-  }
+  const continueMusic = Boolean(audio && !audio.music.paused && !audio.music.ended);
   playButton.disabled = true;
   playLaunch.classList.add("depositing");
+  if (continueMusic && audio) {
+    try {
+      audio.playCoinRing();
+    } catch (_) {
+      // Continue cleanly if WebAudio is unavailable.
+    }
+  }
   await new Promise(resolve => window.setTimeout(resolve, 680));
   configureSessionMode(selectedMode);
   gameStarted = true;
-  launchSequenceActive = true;
-  launchSequenceEndsAt = performance.now() + LAUNCH_SEQUENCE_DURATION * 1000;
-  sessionTimeRemaining = CONFIG.sessionDuration;
-  missionEndsAt = launchSequenceEndsAt + CONFIG.sessionDuration * 1000;
   const missionSeconds = Math.ceil(CONFIG.sessionDuration);
   hud.sessionTime.textContent = `${Math.floor(missionSeconds / 60)}:${String(missionSeconds % 60).padStart(2, "0")}`;
   splashScreen.hidden = true;
   clock.getDelta();
+
+  if (continueMusic && audio) {
+    launchSequenceActive = false;
+    const missionStartedAt = performance.now();
+    missionEndsAt = missionStartedAt + CONFIG.sessionDuration * 1000;
+    sessionTimeRemaining = CONFIG.sessionDuration;
+    audio.continueIntoGameplay();
+    hud.status.textContent = isDogfightMode()
+      ? `${audio.currentTrack.title} signal acquired. ${gameMode === "cockpit" ? "Cockpit Dogfight" : "Dogfight Bootcamp"} active.`
+      : `${audio.currentTrack.title} signal acquired. Reach Solareth.`;
+    statusTimer = 4;
+    return;
+  }
+
+  launchSequenceActive = true;
+  launchSequenceEndsAt = performance.now() + LAUNCH_SEQUENCE_DURATION * 1000;
+  sessionTimeRemaining = CONFIG.sessionDuration;
+  missionEndsAt = launchSequenceEndsAt + CONFIG.sessionDuration * 1000;
   hud.status.textContent = "Pre-launch configuration window active.";
   statusTimer = LAUNCH_SEQUENCE_DURATION;
   try {
@@ -7358,25 +7390,42 @@ class AudioManager {
     this.music.setAttribute("aria-hidden", "true");
     this.music.preload = "auto";
     this.resumeAtTime = 0;
+    this.shuffle = false;
+    this.repeatMode = "all";
     this.music.addEventListener("ended", () => {
-      if (soundtrackModeActive) {
-        this.nextTrack();
-        updateSoundtrackPlayerUI();
-      } else if (gameStarted && !gameEnded && !launchSequenceActive) {
-        this.playTrackByIndex(this.currentTrackIndex + 1, { forGameplay: true });
+      if (!gameStarted) {
+        if (this.repeatMode === "one") {
+          this.music.currentTime = 0;
+          this.music.play().catch(() => {});
+        } else if (this.repeatMode === "all") {
+          this.nextTrack();
+        } else {
+          this.music.currentTime = 0;
+        }
+        updateSplashMusicBarUI();
+      } else if (!gameEnded && !launchSequenceActive) {
+        if (this.repeatMode === "one") {
+          this.music.currentTime = 0;
+          this.music.play().catch(() => {});
+        } else {
+          this.playTrackByIndex(this.pickNextIndex(1), { forGameplay: true });
+        }
       }
     });
     this.music.addEventListener("play", () => {
-      if (soundtrackModeActive) updateSoundtrackPlayerUI();
+      if (!gameStarted) updateSplashMusicBarUI();
     });
     this.music.addEventListener("pause", () => {
-      if (soundtrackModeActive) updateSoundtrackPlayerUI();
+      if (!gameStarted) updateSplashMusicBarUI();
     });
     this.music.addEventListener("timeupdate", () => {
-      if (soundtrackModeActive) updateSoundtrackPlayerUI();
+      if (!gameStarted) updateSplashMusicBarUI();
     });
     this.music.addEventListener("loadedmetadata", () => {
-      if (soundtrackModeActive) updateSoundtrackPlayerUI();
+      if (!gameStarted) updateSplashMusicBarUI();
+    });
+    this.music.addEventListener("volumechange", () => {
+      if (!gameStarted) updateSplashMusicBarUI();
     });
     this.launchIntro = new Audio("assets/hovertank-intro-x.mp3");
     this.launchIntro.id = "launch-intro";
@@ -7438,7 +7487,7 @@ class AudioManager {
     this.resumeAtTime = 0;
     this.music.currentTime = startOffset;
     this.setMusicAmmoBalance(this.musicAmmoBalance);
-    syncHudTrackSelect();
+    syncTrackSelects();
     await this.music.play().catch(() => {
       hud.status.textContent = "Soundtrack playback is waiting for browser audio permission.";
       statusTimer = 3;
@@ -7532,6 +7581,43 @@ class AudioManager {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
+  stopAndReset() {
+    this.music.pause();
+    this.music.currentTime = 0;
+  }
+
+  pickNextIndex(step = 1) {
+    const count = this.playlist.length;
+    if (count <= 1) return 0;
+    if (this.shuffle) {
+      let next = this.currentTrackIndex;
+      while (next === this.currentTrackIndex) {
+        next = Math.floor(Math.random() * count);
+      }
+      return next;
+    }
+    return ((this.currentTrackIndex + step) % count + count) % count;
+  }
+
+  toggleShuffle() {
+    this.shuffle = !this.shuffle;
+  }
+
+  cycleRepeatMode() {
+    if (this.repeatMode === "off") this.repeatMode = "all";
+    else if (this.repeatMode === "all") this.repeatMode = "one";
+    else this.repeatMode = "off";
+  }
+
+  toggleSplashMute() {
+    this.muted = !this.muted;
+    this.music.muted = this.muted;
+    if (this.master && this.context) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : CONFIG.gameAudioGain, this.context.currentTime, 0.04);
+    }
+    hud.musicButton.textContent = this.muted ? "Sound On" : "Sound Off";
+  }
+
   playTrackByIndex(index, options = {}) {
     const safeIndex = ((index % this.playlist.length) + this.playlist.length) % this.playlist.length;
     this.currentTrackIndex = safeIndex;
@@ -7556,36 +7642,42 @@ class AudioManager {
         statusTimer = 3;
       });
     };
-    this.music.muted = false;
-    this.muted = false;
+    this.setMusicAmmoBalance(this.musicAmmoBalance);
     if (options.forGameplay) {
       this.started = true;
+      this.muted = false;
+      this.music.muted = false;
       const ctx = this.ensureContext();
       if (ctx && ctx.state === "suspended") ctx.resume();
-      this.setMusicAmmoBalance(this.musicAmmoBalance);
       this.prepareBeatEnvelope();
       hud.musicButton.textContent = "Sound Off";
     } else {
-      this.music.volume = 0.78;
+      this.music.muted = this.muted;
     }
     if (startTime > 0) {
       this.music.addEventListener("loadedmetadata", startPlayback, { once: true });
     } else {
       startPlayback();
     }
-    syncHudTrackSelect();
+    syncTrackSelects();
   }
 
   nextTrack() {
-    this.playTrackByIndex(this.currentTrackIndex + 1);
+    this.playTrackByIndex(this.pickNextIndex(1));
   }
 
   prevTrack() {
-    this.playTrackByIndex(this.currentTrackIndex - 1);
+    if (!this.music.paused && this.music.currentTime > 3) {
+      this.music.currentTime = 0;
+      return;
+    }
+    this.playTrackByIndex(this.pickNextIndex(-1));
   }
 
   togglePlayPause() {
     if (this.music.paused) {
+      this.setMusicAmmoBalance(this.musicAmmoBalance);
+      this.music.muted = this.muted;
       this.music.play().catch(() => {});
     } else {
       this.music.pause();
@@ -7594,14 +7686,16 @@ class AudioManager {
 
   continueIntoGameplay() {
     this.started = true;
-    this.muted = false;
-    this.music.muted = false;
     const ctx = this.ensureContext();
     if (ctx && ctx.state === "suspended") ctx.resume();
+    this.music.muted = this.muted;
+    if (this.master && this.context) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : CONFIG.gameAudioGain, this.context.currentTime, 0.04);
+    }
     this.setMusicAmmoBalance(this.musicAmmoBalance);
     this.prepareBeatEnvelope();
-    syncHudTrackSelect();
-    hud.musicButton.textContent = "Sound Off";
+    syncTrackSelects();
+    hud.musicButton.textContent = this.muted ? "Sound On" : "Sound Off";
     if (this.music.paused) {
       this.music.play().catch(() => {
         hud.status.textContent = "Soundtrack playback is waiting for browser audio permission.";
@@ -8110,7 +8204,8 @@ giantTarantulas = new GiantTarantulaManager(terrain.compound, terrain);
 refuelTowers = new RefuelTowerManager(scene, terrain);
 missileTowers = new MissileTowerManager(scene, terrain);
 audio = new AudioManager();
-populateHudTrackSelect();
+populateTrackSelects();
+updateSplashMusicBarUI();
 autopilot = new AutopilotManager();
 bombingScope = new BombingScope(bombingScopePanel, bombingScopeCanvas, terrain, tank);
 cockpitBombingScope = new BombingScope(cockpitOverlay, cockpitSonarCanvas, terrain, tank);

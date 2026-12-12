@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>//PRISON PLANET PROTOCOL//</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css?v=track-switch-3">
+    <link rel="stylesheet" href="style.css?v=splash-mp3-1">
   </head>
   <body>
     <main id="game">
@@ -13,6 +13,42 @@
 
       <section id="splash-screen" aria-label="HOVERTANK QUEST title screen">
         <div class="splash-controls">
+          <div id="splash-music-bar" role="region" aria-label="Soundtrack player">
+            <div class="mp3-group mp3-transport">
+              <button id="splash-track-prev" class="mp3-btn" type="button" title="Previous track" aria-label="Previous track">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3V3zm3.5 5L13 3.5v9L6.5 8z"/></svg>
+              </button>
+              <button id="splash-track-play" class="mp3-btn mp3-play-btn" type="button" title="Play" aria-label="Play soundtrack">
+                <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8L13 8l-8.5 5.2V2.8z"/></svg>
+                <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4V3zm5 0h3v10H9V3z"/></svg>
+              </button>
+              <button id="splash-track-stop" class="mp3-btn" type="button" title="Stop" aria-label="Stop soundtrack">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>
+              </button>
+              <button id="splash-track-next" class="mp3-btn" type="button" title="Next track" aria-label="Next track">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2V3zM3 3.5L9.5 8 3 12.5v-9z"/></svg>
+              </button>
+            </div>
+            <select id="splash-track-select" aria-label="Select soundtrack track"></select>
+            <div class="mp3-scrubber">
+              <span id="splash-track-elapsed">0:00</span>
+              <input id="splash-track-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Track position">
+              <span id="splash-track-duration">0:00</span>
+            </div>
+            <div class="mp3-group mp3-modes">
+              <button id="splash-track-shuffle" class="mp3-btn" type="button" title="Shuffle: Off" aria-label="Toggle shuffle" aria-pressed="false">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h2.6l2.2 2.8-1.1 1.4L3.8 5.5H2V4zm9.2-1.5L14.5 5l-3.3 2.5V5.8H9.8L6.2 10.5H2V9h3.4l3.6-4.7h2.2V2.5zm0 6.7L14.5 11.7l-3.3 2.5v-1.7H9.1L7.3 10.2l1.1-1.4 1.5 1.9h1.3V9.2z"/></svg>
+              </button>
+              <button id="splash-track-repeat" class="mp3-btn active" type="button" title="Repeat: All" aria-label="Cycle repeat mode" data-mode="all">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.2l3 2.5-3 2.5V5.5H4.5c-.6 0-1 .4-1 1V8H2V6.5C2 5.1 3.1 4 4.5 4H11V2.2zM5 13.8l-3-2.5 3-2.5v1.7h6.5c.6 0 1-.4 1-1V8H14v1.5c0 1.4-1.1 2.5-2.5 2.5H5v1.8z"/></svg>
+                <span class="mp3-repeat-one" aria-hidden="true">1</span>
+              </button>
+              <button id="splash-track-mute" class="mp3-btn" type="button" title="Mute" aria-label="Toggle mute" aria-pressed="false">
+                <svg class="icon-vol" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.8L8.5 3v10L4.8 10H2V6zm8.4-.7l1-1C12.7 5.4 13.3 6.6 13.3 8s-.6 2.6-1.9 3.7l-1-1c.9-.8 1.4-1.7 1.4-2.7s-.5-1.9-1.4-2.7zM9.7 6.8l.9-.9c.6.6.9 1.3.9 2.1s-.3 1.5-.9 2.1l-.9-.9c.3-.3.5-.7.5-1.2s-.2-.9-.5-1.2z"/></svg>
+                <svg class="icon-muted" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h2.8L8.5 3v10L4.8 10H2V6zm8.3.4L12 8l1.7-1.6 1 1L13 9l1.7 1.6-1 1L12 10l-1.7 1.6-1-1L11 9 9.3 7.4l1-1z"/></svg>
+              </button>
+            </div>
+          </div>
           <section class="splash-instructions" aria-label="Tank Driver controls">
             <div><kbd>Arrow keys</kbd><span>Drive and steer</span></div>
             <div><kbd>F</kbd><span>Climb / hold altitude</span></div>
@@ -49,7 +85,6 @@
                 <option value="standard">Standard mission</option>
                 <option value="bootcamp">Dogfight Bootcamp</option>
                 <option value="cockpit">Cockpit Dogfight</option>
-                <option value="soundtrack">Soundtrack Player</option>
               </select>
             </label>
             <label id="missile-range-panel" for="missile-range">
@@ -75,36 +110,6 @@
           </div>
         </div>
         <footer class="splash-copyright">HoverTank &copy; 2026 Shane Sanders/DRONEFACE. All Rights Reserved.</footer>
-      </section>
-
-      <section id="soundtrack-player" hidden aria-label="HoverTank Soundtrack Player">
-        <div class="soundtrack-panel">
-          <div class="soundtrack-header">
-            <span class="soundtrack-kicker">// HOVERTANK SOUNDTRACK //</span>
-            <h2 id="soundtrack-now-playing">Select a track</h2>
-            <div class="soundtrack-time-row">
-              <span id="soundtrack-elapsed">0:00</span>
-              <input id="soundtrack-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Track position">
-              <span id="soundtrack-duration">0:00</span>
-            </div>
-            <div class="soundtrack-transport">
-              <button id="soundtrack-prev" type="button">Prev</button>
-              <button id="soundtrack-toggle" type="button">Pause</button>
-              <button id="soundtrack-next" type="button">Next</button>
-            </div>
-          </div>
-          <ol id="soundtrack-list" aria-label="Soundtrack tracklist"></ol>
-          <div class="soundtrack-footer">
-            <label for="soundtrack-mode-switch">Switch mode</label>
-            <select id="soundtrack-mode-switch">
-              <option value="standard">Standard mission</option>
-              <option value="bootcamp">Dogfight Bootcamp</option>
-              <option value="cockpit">Cockpit Dogfight</option>
-            </select>
-            <button id="soundtrack-launch-game" type="button">Launch Mode</button>
-            <button id="soundtrack-back-button" type="button">Back to Title</button>
-          </div>
-        </div>
       </section>
 
       <section id="hud" aria-live="polite">
@@ -255,7 +260,7 @@
     <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/MTLLoader.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
-    <script src="main.js?v=track-switch-3"></script>
+    <script src="main.js?v=splash-mp3-1"></script>
   </body>
 </html>
 
