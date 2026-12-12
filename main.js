@@ -8212,7 +8212,6 @@ cockpitBombingScope = new BombingScope(cockpitOverlay, cockpitSonarCanvas, terra
 
 terrain.update(tank.group.position);
 positionTankOnTerrain();
-animate();
 
 const _animPrevPos = new THREE.Vector3();
 
@@ -9704,6 +9703,8 @@ function disposeObject(object) {
     }
   });
 }
+
+animate();
 
 
 
