@@ -915,12 +915,25 @@ if (soundtrackBackButton) {
 if (soundtrackLaunchGameButton) {
   soundtrackLaunchGameButton.addEventListener("click", () => {
     const chosen = soundtrackModeSwitch ? soundtrackModeSwitch.value : "standard";
-    const resumeAt = audio && Number.isFinite(audio.music.currentTime) ? audio.music.currentTime : 0;
-    closeSoundtrackPlayer(false);
-    if (audio) audio.resumeAtTime = resumeAt;
+    soundtrackModeActive = false;
+    if (soundtrackPlayerPanel) soundtrackPlayerPanel.hidden = true;
     if (gameModeSelect) gameModeSelect.value = chosen;
     syncGameModeUI();
-    startSelectedGameMode(chosen);
+    configureSessionMode(chosen);
+    gameStarted = true;
+    launchSequenceActive = false;
+    splashScreen.hidden = true;
+    clock.getDelta();
+    const missionStartedAt = performance.now();
+    missionEndsAt = missionStartedAt + CONFIG.sessionDuration * 1000;
+    sessionTimeRemaining = CONFIG.sessionDuration;
+    if (audio) {
+      audio.continueIntoGameplay();
+      hud.status.textContent = isDogfightMode()
+        ? `${audio.currentTrack.title} signal acquired. ${gameMode === "cockpit" ? "Cockpit Dogfight" : "Dogfight Bootcamp"} active.`
+        : `${audio.currentTrack.title} signal acquired. Reach Solareth.`;
+      statusTimer = 4;
+    }
   });
 }
 if (hudTrackSelect) {
@@ -7574,6 +7587,24 @@ class AudioManager {
       this.music.play().catch(() => {});
     } else {
       this.music.pause();
+    }
+  }
+
+  continueIntoGameplay() {
+    this.started = true;
+    this.muted = false;
+    this.music.muted = false;
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === "suspended") ctx.resume();
+    this.setMusicAmmoBalance(this.musicAmmoBalance);
+    this.prepareBeatEnvelope();
+    syncHudTrackSelect();
+    hud.musicButton.textContent = "Sound Off";
+    if (this.music.paused) {
+      this.music.play().catch(() => {
+        hud.status.textContent = "Soundtrack playback is waiting for browser audio permission.";
+        statusTimer = 3;
+      });
     }
   }
 
