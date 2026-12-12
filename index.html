@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>//PRISON PLANET PROTOCOL//</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css?v=copyright-1">
+    <link rel="stylesheet" href="style.css?v=modes-soundtrack-1">
   </head>
   <body>
     <main id="game">
@@ -49,6 +49,7 @@
                 <option value="standard">Standard mission</option>
                 <option value="bootcamp">Dogfight Bootcamp</option>
                 <option value="cockpit">Cockpit Dogfight</option>
+                <option value="soundtrack">Soundtrack Player</option>
               </select>
             </label>
             <label id="missile-range-panel" for="missile-range">
@@ -74,6 +75,36 @@
           </div>
         </div>
         <footer class="splash-copyright">HoverTank &copy; 2026 Shane Sanders/DRONEFACE. All Rights Reserved.</footer>
+      </section>
+
+      <section id="soundtrack-player" hidden aria-label="HoverTank Soundtrack Player">
+        <div class="soundtrack-panel">
+          <div class="soundtrack-header">
+            <span class="soundtrack-kicker">// HOVERTANK SOUNDTRACK //</span>
+            <h2 id="soundtrack-now-playing">Select a track</h2>
+            <div class="soundtrack-time-row">
+              <span id="soundtrack-elapsed">0:00</span>
+              <input id="soundtrack-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Track position">
+              <span id="soundtrack-duration">0:00</span>
+            </div>
+            <div class="soundtrack-transport">
+              <button id="soundtrack-prev" type="button">Prev</button>
+              <button id="soundtrack-toggle" type="button">Pause</button>
+              <button id="soundtrack-next" type="button">Next</button>
+            </div>
+          </div>
+          <ol id="soundtrack-list" aria-label="Soundtrack tracklist"></ol>
+          <div class="soundtrack-footer">
+            <label for="soundtrack-mode-switch">Switch mode</label>
+            <select id="soundtrack-mode-switch">
+              <option value="standard">Standard mission</option>
+              <option value="bootcamp">Dogfight Bootcamp</option>
+              <option value="cockpit">Cockpit Dogfight</option>
+            </select>
+            <button id="soundtrack-launch-game" type="button">Launch Mode</button>
+            <button id="soundtrack-back-button" type="button">Back to Title</button>
+          </div>
+        </div>
       </section>
 
       <section id="hud" aria-live="polite">
@@ -219,7 +250,7 @@
     <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/MTLLoader.js"></script>
     <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
-    <script src="main.js?v=perf-opt-2"></script>
+    <script src="main.js?v=modes-soundtrack-1"></script>
   </body>
 </html>
 
