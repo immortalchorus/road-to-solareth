@@ -411,7 +411,7 @@ const materials = {
   detentionConcrete: new THREE.MeshStandardMaterial({ color: 0x8a7568, metalness: 0.22, roughness: 0.82, map: architectureArmorTexture, bumpMap: architectureArmorTexture, bumpScale: 0.055 }),
   prisonConcrete: new THREE.MeshStandardMaterial({ color: 0x4a5057, metalness: 0.55, roughness: 0.58, map: architectureArmorTexture, bumpMap: architectureArmorTexture, bumpScale: 0.045 }),
   prisonPanel: new THREE.MeshStandardMaterial({ color: 0x2c343c, metalness: 0.84, roughness: 0.34, map: architectureVentTexture, bumpMap: architectureVentTexture, bumpScale: 0.035 }),
-  guardTowerShell: new THREE.MeshStandardMaterial({ color: 0x76838c, metalness: 0.78, roughness: 0.3, map: architectureVentTexture, bumpMap: architectureVentTexture, bumpScale: 0.025 }),
+  guardTowerShell: new THREE.MeshStandardMaterial({ color: 0x76838c, metalness: 0.78, roughness: 0.3 }),
   mazeShell: new THREE.MeshStandardMaterial({ color: 0x343d46, metalness: 0.88, roughness: 0.3, map: architectureVentTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.035 }),
   mazeFloor: new THREE.MeshStandardMaterial({ color: 0x171d23, metalness: 0.92, roughness: 0.24, map: mechanicalRibTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.028 }),
   prisonPipe: new THREE.MeshStandardMaterial({ color: 0x667075, metalness: 0.92, roughness: 0.23, map: mechanicalRibTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.025 }),
@@ -423,7 +423,7 @@ const materials = {
   playerChrome: new THREE.MeshStandardMaterial({ color: 0xe7f1f5, metalness: 1, roughness: 0.055, envMapIntensity: 2.8 }),
   wingmanChrome: new THREE.MeshStandardMaterial({ color: 0xdee8ed, metalness: 1, roughness: 0.1, envMapIntensity: 2.6 }),
   wingmanTrim: new THREE.MeshStandardMaterial({ color: 0xa6b0be, metalness: 0.96, roughness: 0.38, envMapIntensity: 1.9 }),
-  playerTurbine: new THREE.MeshStandardMaterial({ color: 0x3b4244, metalness: 0.76, roughness: 0.52, map: mechanicalRibTexture, bumpMap: mechanicalRibTexture, bumpScale: 0.04 }),
+  playerTurbine: new THREE.MeshStandardMaterial({ color: 0x3b4244, metalness: 0.76, roughness: 0.52 }),
   facilityLightWarm: new THREE.MeshStandardMaterial({ color: 0xffbd72, emissive: 0xff7428, emissiveIntensity: 3.15, metalness: 0.55, roughness: 0.3 }),
   facilityLightCool: new THREE.MeshStandardMaterial({ color: 0x8ee8ff, emissive: 0x2aa8ff, emissiveIntensity: 3.35, metalness: 0.62, roughness: 0.24 }),
   collisionInvisible: new THREE.MeshBasicMaterial({ visible: false }),
@@ -444,6 +444,86 @@ const materials = {
   prisonerUniform: new THREE.MeshStandardMaterial({ color: 0xb85d24, roughness: 0.78 }),
   prisonerSkin: new THREE.MeshStandardMaterial({ color: 0x9a715c, roughness: 0.86 })
 };
+
+const sharedGeometries = new Set();
+const sharedMaterials = new Set();
+function registerSharedGeometry(geometry) {
+  if (geometry) sharedGeometries.add(geometry);
+  return geometry;
+}
+function registerSharedMaterial(material) {
+  if (material) sharedMaterials.add(material);
+  return material;
+}
+
+function mergeBufferGeometries(entries) {
+  const prepared = [];
+  let totalVerts = 0;
+  let allHaveUv = true;
+  const normalMatrix = new THREE.Matrix3();
+  const vec = new THREE.Vector3();
+
+  for (const entry of entries) {
+    const raw = entry && entry.geometry ? entry.geometry : entry;
+    const matrix = entry && entry.matrix ? entry.matrix : null;
+    if (!raw) continue;
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    if (!g.getAttribute("normal")) g.computeVertexNormals();
+    const pos = g.getAttribute("position");
+    const norm = g.getAttribute("normal");
+    const uv = g.getAttribute("uv");
+    if (!pos || pos.count === 0) {
+      g.dispose();
+      continue;
+    }
+    if (!uv) allHaveUv = false;
+    if (matrix) {
+      normalMatrix.getNormalMatrix(matrix);
+      for (let i = 0; i < pos.count; i++) {
+        vec.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+        pos.setXYZ(i, vec.x, vec.y, vec.z);
+        vec.fromBufferAttribute(norm, i).applyMatrix3(normalMatrix).normalize();
+        norm.setXYZ(i, vec.x, vec.y, vec.z);
+      }
+    }
+    totalVerts += pos.count;
+    prepared.push(g);
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = allHaveUv && totalVerts > 0 ? new Float32Array(totalVerts * 2) : null;
+  let offset = 0;
+  for (const g of prepared) {
+    const pos = g.getAttribute("position");
+    const norm = g.getAttribute("normal");
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < pos.count; i++) {
+      const i3 = (offset + i) * 3;
+      positions[i3] = pos.getX(i);
+      positions[i3 + 1] = pos.getY(i);
+      positions[i3 + 2] = pos.getZ(i);
+      normals[i3] = norm.getX(i);
+      normals[i3 + 1] = norm.getY(i);
+      normals[i3 + 2] = norm.getZ(i);
+      if (uvs && uv) {
+        const i2 = (offset + i) * 2;
+        uvs[i2] = uv.getX(i);
+        uvs[i2 + 1] = uv.getY(i);
+      }
+    }
+    offset += pos.count;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  if (uvs) merged.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 let terrain;
 let tank;
@@ -916,23 +996,38 @@ function createMountains() {
 }
 
 function createMissileModel() {
+  if (!createMissileModel.sharedGeo) {
+    const finGeo = new THREE.BoxGeometry(0.08, 0.58, 0.68);
+    const dummy = new THREE.Object3D();
+    const finEntries = [];
+    for (let i = 0; i < 4; i++) {
+      dummy.position.set(0, 0, 0.82);
+      dummy.rotation.set(0, 0, i * Math.PI / 2);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      finEntries.push({ geometry: finGeo, matrix: dummy.matrix.clone() });
+    }
+    const mergedFins = registerSharedGeometry(mergeBufferGeometries(finEntries));
+    finGeo.dispose();
+    createMissileModel.sharedGeo = {
+      body: registerSharedGeometry(new THREE.CylinderGeometry(0.24, 0.31, 2.5, 10)),
+      nose: registerSharedGeometry(new THREE.ConeGeometry(0.31, 0.82, 10)),
+      exhaustRing: registerSharedGeometry(new THREE.TorusGeometry(0.25, 0.07, 5, 10)),
+      fins: mergedFins
+    };
+  }
+  const geo = createMissileModel.sharedGeo;
   const missile = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.31, 2.5, 12), materials.tankTrim);
+  const body = new THREE.Mesh(geo.body, materials.tankTrim);
   body.rotation.x = Math.PI / 2;
   body.position.z = -0.15;
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.31, 0.82, 12), materials.redEye);
+  const nose = new THREE.Mesh(geo.nose, materials.redEye);
   nose.rotation.x = -Math.PI / 2;
   nose.position.z = -1.8;
-  const exhaustRing = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.07, 6, 12), materials.warmMechanics);
+  const exhaustRing = new THREE.Mesh(geo.exhaustRing, materials.warmMechanics);
   exhaustRing.position.z = 1.13;
-  const fins = [];
-  for (let i = 0; i < 4; i++) {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.68), materials.darkMetal);
-    fin.position.z = 0.82;
-    fin.rotation.z = i * Math.PI / 2;
-    fins.push(fin);
-  }
-  missile.add(body, nose, exhaustRing, ...fins);
+  const fins = new THREE.Mesh(geo.fins, materials.darkMetal);
+  missile.add(body, nose, exhaustRing, fins);
   return missile;
 }
 
@@ -941,7 +1036,41 @@ function loadPlayerHoverTankModel() {
   if (playerHoverTankModelPromise) return playerHoverTankModelPromise;
   playerHoverTankModelPromise = new Promise((resolve, reject) => {
     const loader = new THREE.OBJLoader();
-    loader.load("assets/models/HoverTank_001.obj?v=player-hovertank-1", resolve, undefined, reject);
+    loader.load("assets/models/HoverTank_001.obj?v=player-hovertank-2", source => {
+      const turbineNames = new Set(["NoName8", "NoName9", "NoName2", "NoName4"]);
+      const turretNames = new Set(["NoName3", "Cylinder2"]);
+      const cannonNames = new Set(["Cylinder8", "Cylinder7", "Cylinder3002", "Cylinder4002", "Cylinder5002", "Cylinder6"]);
+      const turretOrigin = new THREE.Vector3(0, 0.59, 0);
+      const cannonOrigin = new THREE.Vector3(0, 1.26, 0);
+      const turretShift = new THREE.Matrix4().makeTranslation(-turretOrigin.x, -turretOrigin.y, -turretOrigin.z);
+      const cannonShift = new THREE.Matrix4().makeTranslation(-cannonOrigin.x, -cannonOrigin.y, -cannonOrigin.z);
+      const sourceBounds = new THREE.Box3().setFromObject(source);
+      const hullParts = [];
+      const turbineParts = [];
+      const turretParts = [];
+      const cannonParts = [];
+      source.traverse(child => {
+        if (!child.isMesh) return;
+        child.geometry.computeVertexNormals();
+        if (turbineNames.has(child.name)) turbineParts.push(child.geometry);
+        else if (turretNames.has(child.name)) turretParts.push({ geometry: child.geometry, matrix: turretShift });
+        else if (cannonNames.has(child.name)) cannonParts.push({ geometry: child.geometry, matrix: cannonShift });
+        else hullParts.push(child.geometry);
+      });
+      const merged = {
+        hull: registerSharedGeometry(mergeBufferGeometries(hullParts)),
+        turbines: registerSharedGeometry(mergeBufferGeometries(turbineParts)),
+        turret: registerSharedGeometry(mergeBufferGeometries(turretParts)),
+        cannon: registerSharedGeometry(mergeBufferGeometries(cannonParts)),
+        minY: sourceBounds.min.y,
+        turretOrigin,
+        cannonOrigin
+      };
+      source.traverse(child => {
+        if (child.isMesh && child.geometry) child.geometry.dispose();
+      });
+      resolve(merged);
+    }, undefined, reject);
   });
   return playerHoverTankModelPromise;
 }
@@ -951,7 +1080,7 @@ function loadGuardTowerModel() {
   if (guardTowerModelPromise) return guardTowerModelPromise;
   guardTowerModelPromise = new Promise((resolve, reject) => {
     const loader = new THREE.OBJLoader();
-    loader.load("assets/models/Guard-Tower_002.obj?v=guard-tower-2", source => {
+    loader.load("assets/models/Guard-Tower_002.obj?v=guard-tower-3", source => {
       const sourceMesh = source.children.find(child => child.isMesh);
       if (!sourceMesh) {
         reject(new Error("Guard-Tower_002.obj contains no mesh"));
@@ -989,6 +1118,7 @@ function loadGuardTowerModel() {
           const paneZ = Math.round((min[2] + max[2]) * 0.5);
           const lightSeed = Math.abs((paneX * 73856093) ^ (paneY * 19349663) ^ (paneZ * 83492791));
           if ((lightSeed % 100) < 74) bucket = (lightSeed % 5) === 0 ? 2 : 1;
+          else continue;
         }
         for (let corner = 0; corner < 3; corner++) {
           positionBuckets[bucket].push(
@@ -1005,6 +1135,7 @@ function loadGuardTowerModel() {
           }
         }
       }
+      geometry.dispose();
       const geometries = positionBuckets.map((positions, index) => {
         const part = new THREE.BufferGeometry();
         part.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -1014,7 +1145,7 @@ function loadGuardTowerModel() {
           part.computeVertexNormals();
         }
         part.computeBoundingSphere();
-        return part;
+        return registerSharedGeometry(part);
       });
       resolve({ shell: geometries[0], warmWindows: geometries[1], coolWindows: geometries[2] });
     }, undefined, reject);
@@ -1301,42 +1432,35 @@ class Tank {
   }
 
   installImportedModel(source) {
-    const model = source.clone(true);
-    const turbineNames = new Set(["NoName8", "NoName9", "NoName2", "NoName4"]);
-    model.traverse(child => {
-      if (!child.isMesh) return;
-      child.geometry.computeVertexNormals();
-      child.material = turbineNames.has(child.name) ? materials.playerTurbine : materials.playerChrome;
-      child.castShadow = true;
-      child.receiveShadow = true;
-    });
+    const chrome = materials.playerChrome.clone();
+    chrome.userData.baseColor = chrome.color.clone();
 
+    const model = new THREE.Group();
     const modelScale = 2.15;
-    const sourceBounds = new THREE.Box3().setFromObject(model);
     model.scale.setScalar(modelScale);
-    model.position.y = -sourceBounds.min.y * modelScale + 0.08;
+    model.position.y = -source.minY * modelScale + 0.08;
     model.name = "ImportedHoverTank001";
 
-    const turretOrigin = new THREE.Vector3(0, 0.59, 0);
-    const cannonOrigin = new THREE.Vector3(0, 1.26, 0);
+    const hullMesh = new THREE.Mesh(source.hull, chrome);
+    hullMesh.name = "HoverTankHull";
+    const turbineMesh = new THREE.Mesh(source.turbines, materials.playerTurbine);
+    turbineMesh.name = "HoverTankTurbines";
+    model.add(hullMesh, turbineMesh);
+
     const turret = new THREE.Group();
     turret.name = "PlayerTurretYaw";
-    turret.position.copy(turretOrigin);
+    turret.position.copy(source.turretOrigin);
+    const turretMesh = new THREE.Mesh(source.turret, chrome);
+    turretMesh.name = "HoverTankTurret";
+    turret.add(turretMesh);
+
     const cannon = new THREE.Group();
     cannon.name = "PlayerTurretPitch";
-    cannon.position.copy(cannonOrigin).sub(turretOrigin);
+    cannon.position.copy(source.cannonOrigin).sub(source.turretOrigin);
+    const cannonMesh = new THREE.Mesh(source.cannon, chrome);
+    cannonMesh.name = "HoverTankCannon";
+    cannon.add(cannonMesh);
 
-    const movePart = (name, parent, globalOrigin) => {
-      const part = model.getObjectByName(name);
-      if (!part) return;
-      if (part.parent) part.parent.remove(part);
-      part.position.sub(globalOrigin);
-      parent.add(part);
-    };
-    for (const name of ["NoName3", "Cylinder2"]) movePart(name, turret, turretOrigin);
-    for (const name of ["Cylinder8", "Cylinder7", "Cylinder3002", "Cylinder4002", "Cylinder5002", "Cylinder6"]) {
-      movePart(name, cannon, cannonOrigin);
-    }
     turret.add(cannon);
     model.add(turret);
 
@@ -1373,6 +1497,7 @@ class Tank {
     }
     turret.add(missileRack);
 
+    this.beacons = [];
     const turbineCenters = [
       new THREE.Vector3(-2.54, 0.14, 1.99),
       new THREE.Vector3(-2.54, 0.14, -1.4),
@@ -1417,7 +1542,11 @@ class Tank {
     this.group.add(beam);
     this.playerSpotlight = spotlight;
 
-    this.legacyVisuals.forEach(child => { child.visible = false; });
+    for (const child of this.legacyVisuals) {
+      this.group.remove(child);
+      disposeObject(child);
+    }
+    this.legacyVisuals = [];
     this.missileSlots = this.missileSlots.filter(missile => missile.parent === missileRack);
     this.group.add(model);
     this.importedModel = model;
@@ -1425,11 +1554,6 @@ class Tank {
     this.cannon = cannon;
     this.missileRack = missileRack;
 
-    const chrome = materials.playerChrome.clone();
-    chrome.userData.baseColor = chrome.color.clone();
-    model.traverse(child => {
-      if (child.isMesh && child.material === materials.playerChrome) child.material = chrome;
-    });
     this.paintMaterials = [chrome];
     this.applyCockpitVisibility();
   }
@@ -1445,6 +1569,16 @@ class Tank {
   }
 
   installPropulsionEnergy(turbineCenters, modelScale, modelOffsetY) {
+    if (!Tank.sharedPropulsionGeo) {
+      Tank.sharedPropulsionGeo = {
+        outer: registerSharedGeometry(new THREE.CylinderGeometry(0.72, 0.1, 5.8, 12, 1, true)),
+        inner: registerSharedGeometry(new THREE.CylinderGeometry(0.34, 0.045, 4.15, 10, 1, true)),
+        particle: registerSharedGeometry(new THREE.SphereGeometry(0.12, 6, 4)),
+        rearCore: registerSharedGeometry(new THREE.CircleGeometry(0.48, 14)),
+        rearHalo: registerSharedGeometry(new THREE.CircleGeometry(0.78, 14))
+      };
+    }
+    const propGeo = Tank.sharedPropulsionGeo;
     this.energyTime = 0;
     this.turbineEnergy = [];
     const jetStartY = -1.44 * modelScale + modelOffsetY + 0.06;
@@ -1471,16 +1605,16 @@ class Tank {
         blending: THREE.AdditiveBlending,
         toneMapped: false
       });
-      const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.1, 5.8, 16, 1, true), outerMaterial);
+      const outer = new THREE.Mesh(propGeo.outer, outerMaterial);
       outer.position.y = -2.9;
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.045, 4.15, 12, 1, true), innerMaterial);
+      const inner = new THREE.Mesh(propGeo.inner, innerMaterial);
       inner.position.y = -2.075;
       group.add(outer, inner);
 
       const particles = [];
       for (let i = 0; i < 7; i++) {
         const particle = new THREE.Mesh(
-          new THREE.SphereGeometry(0.09 + (i % 3) * 0.035, 6, 4),
+          propGeo.particle,
           new THREE.MeshBasicMaterial({
             color: i % 2 ? 0x4ddcff : 0xb8fbff,
             transparent: true,
@@ -1490,6 +1624,7 @@ class Tank {
             toneMapped: false
           })
         );
+        particle.scale.setScalar((0.09 + (i % 3) * 0.035) / 0.12);
         particle.userData.phase = (i / 7 + jetIndex * 0.13) % 1;
         group.add(particle);
         particles.push(particle);
@@ -1516,8 +1651,8 @@ class Tank {
         blending: THREE.AdditiveBlending,
         toneMapped: false
       });
-      const core = new THREE.Mesh(new THREE.CircleGeometry(0.48, 20), coreMaterial);
-      const halo = new THREE.Mesh(new THREE.CircleGeometry(0.78, 20), haloMaterial);
+      const core = new THREE.Mesh(propGeo.rearCore, coreMaterial);
+      const halo = new THREE.Mesh(propGeo.rearHalo, haloMaterial);
       core.position.set(x, 2.72, 7.08);
       halo.position.set(x, 2.72, 7.055);
       this.group.add(halo, core);
@@ -1706,36 +1841,38 @@ class Tank {
   }
 
   addBeacon(parent, position, visualScale = 1) {
+    if (!Tank.sharedBeaconGeometries) {
+      Tank.sharedBeaconGeometries = {
+        light: registerSharedGeometry(new THREE.SphereGeometry(0.3, 10, 7)),
+        halo: registerSharedGeometry(new THREE.SphereGeometry(0.72, 10, 7))
+      };
+    }
     const light = new THREE.Mesh(
-      new THREE.SphereGeometry(0.3, 12, 8),
+      Tank.sharedBeaconGeometries.light,
       new THREE.MeshBasicMaterial({ color: 0xff1d1d, transparent: true, opacity: 0.64, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
     );
     light.position.copy(position);
     light.scale.setScalar(visualScale);
     parent.add(light);
     const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(0.72, 12, 8),
+      Tank.sharedBeaconGeometries.halo,
       new THREE.MeshBasicMaterial({ color: 0xff3824, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending })
     );
     halo.position.copy(position);
     halo.scale.setScalar(visualScale);
     parent.add(halo);
-    const cast = new THREE.PointLight(0xff321c, 0, 18, 2);
-    cast.position.copy(position);
-    parent.add(cast);
-    this.beacons.push({ light, halo, cast, visualScale });
+    this.beacons.push({ light, halo, visualScale });
   }
 
   updateBeacons(musicPulse) {
     const beat = THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(musicPulse, 0, 1), 0.58) * 1.35, 0, 1);
-    for (const { light, halo, cast, visualScale = 1 } of this.beacons) {
+    for (const { light, halo, visualScale = 1 } of this.beacons) {
       light.material.opacity = 0.34 + beat * 0.32;
       light.material.color.setRGB(1, 0.08 + beat * 0.92, 0.03 + beat * 0.68);
       light.scale.setScalar((1.18 + beat * 0.625) * visualScale);
       halo.material.opacity = 0.24 + beat * 0.76;
       halo.material.color.setRGB(1, 0.05 + beat * 0.55, 0.02 + beat * 0.18);
       halo.scale.setScalar((1.08 + beat * 1.275) * visualScale);
-      cast.intensity = 1.25 + beat * 11.5;
     }
   }
 
@@ -1835,8 +1972,7 @@ class BootcampDuelManager {
     this.terrain = terrainManager;
     this.player = playerTank;
     this.enemyManager = enemyManager;
-    this.opponent = new Tank(scene);
-    this.opponent.group.visible = false;
+    this.opponent = null;
     this.opponentColorized = false;
     this.skinnedImportedModel = null;
     this.baseSkinApplied = false;
@@ -1863,6 +1999,10 @@ class BootcampDuelManager {
   }
 
   activate() {
+    if (!this.opponent) {
+      this.opponent = new Tank(this.scene);
+      this.opponent.group.visible = false;
+    }
     this.active = true;
     this.respawnTimer = 0;
     this.nextTunnelReset = 60;
@@ -2145,7 +2285,6 @@ const detentionBuildingSites = new Set([
 ]);
 const prisonCitySite = { chunkX: 0, chunkZ: -1, localX: 0, localZ: 40, worldX: 0, worldZ: -180 };
 const prisonSprawlRadiusChunks = 14;
-const sharedGeometries = new Set();
 const prisonGeometry = {
   box: new THREE.BoxGeometry(1, 1, 1),
   cylinder: new THREE.CylinderGeometry(1, 1, 1, 10),
@@ -2182,14 +2321,43 @@ function loadSurveillanceModel() {
   surveillanceModelPromise = new Promise((resolve, reject) => {
     const loader = new THREE.OBJLoader();
     loader.load("assets/models/Sky-Surveillance.obj?v=guarded-surveillance-1", source => {
+      const bounds = new THREE.Box3().setFromObject(source);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const modelScale = 13 / Math.max(size.y, 0.001);
+      const normalizeMatrix = new THREE.Matrix4()
+        .makeTranslation(-center.x * modelScale, -center.y * modelScale, -center.z * modelScale)
+        .multiply(new THREE.Matrix4().makeScale(modelScale, modelScale, modelScale));
+
+      const bodyEntries = [];
+      const panelEntries = [];
       source.traverse(child => {
         if (!child.isMesh) return;
-        sharedGeometries.add(child.geometry);
-        child.material = materials.surveillanceChrome;
-        child.castShadow = false;
-        child.receiveShadow = true;
+        if (child.name === "Cube2") panelEntries.push({ geometry: child.geometry, matrix: normalizeMatrix });
+        else bodyEntries.push({ geometry: child.geometry, matrix: normalizeMatrix });
       });
-      resolve(source);
+
+      const bodyGeo = registerSharedGeometry(mergeBufferGeometries(bodyEntries));
+      const panelGeo = panelEntries.length ? registerSharedGeometry(mergeBufferGeometries(panelEntries)) : null;
+      const markRaw = new THREE.BoxGeometry(1.65 * modelScale, 0.16 * modelScale, 0.1 * modelScale);
+      const markMatrix = new THREE.Matrix4().makeTranslation(
+        (1.65 - center.x) * modelScale,
+        (0.46 - center.y) * modelScale,
+        (0.09 - center.z) * modelScale
+      );
+      const markGeo = registerSharedGeometry(mergeBufferGeometries([{ geometry: markRaw, matrix: markMatrix }]));
+      markRaw.dispose();
+
+      source.traverse(child => {
+        if (child.isMesh && child.geometry) child.geometry.dispose();
+      });
+
+      resolve({
+        bodyGeo,
+        panelGeo,
+        markGeo,
+        bulbY: -size.y * modelScale * 0.42
+      });
     }, undefined, reject);
   });
   return surveillanceModelPromise;
@@ -2203,67 +2371,78 @@ class SurveillanceFleet {
     this.elapsed = 0;
     this.spawnTimer = 1.2;
     this.source = null;
-    this.sourceCenter = new THREE.Vector3();
-    this.sourceSize = new THREE.Vector3();
     this.targetCount = 24;
+    this.batchGroup = new THREE.Group();
+    this.parent.add(this.batchGroup);
+    this.dummy = new THREE.Object3D();
+    this.candidate = new THREE.Vector3();
+    this.toDroid = new THREE.Vector3();
     loadSurveillanceModel().then(source => {
       this.source = source;
-      new THREE.Box3().setFromObject(source).getSize(this.sourceSize);
-      new THREE.Box3().setFromObject(source).getCenter(this.sourceCenter);
+      this.bodyMesh = new THREE.InstancedMesh(source.bodyGeo, materials.surveillanceChrome, this.targetCount);
+      this.bodyMesh.count = 0;
+      this.bodyMesh.frustumCulled = false;
+      this.batchGroup.add(this.bodyMesh);
+
+      if (source.panelGeo) {
+        this.panelMesh = new THREE.InstancedMesh(source.panelGeo, materials.surveillanceChrome, this.targetCount);
+        this.panelMesh.count = 0;
+        this.panelMesh.frustumCulled = false;
+        this.batchGroup.add(this.panelMesh);
+
+        this.markMesh = new THREE.InstancedMesh(
+          source.markGeo,
+          new THREE.MeshBasicMaterial({ color: 0x68efff, toneMapped: false }),
+          this.targetCount
+        );
+        this.markMesh.count = 0;
+        this.markMesh.frustumCulled = false;
+        this.batchGroup.add(this.markMesh);
+      }
+
+      const coreGeo = registerSharedGeometry(new THREE.SphereGeometry(0.8, 8, 6));
+      const haloGeo = registerSharedGeometry(new THREE.SphereGeometry(2.25, 8, 6));
+      this.coreMesh = new THREE.InstancedMesh(
+        coreGeo,
+        new THREE.MeshBasicMaterial({ color: 0xb8fbff, transparent: true, opacity: 0.88, depthWrite: false }),
+        this.targetCount
+      );
+      this.haloMesh = new THREE.InstancedMesh(
+        haloGeo,
+        new THREE.MeshBasicMaterial({ color: 0x39dfff, transparent: true, opacity: 0.42, depthWrite: false }),
+        this.targetCount
+      );
+      this.coreMesh.count = 0;
+      this.haloMesh.count = 0;
+      this.coreMesh.frustumCulled = false;
+      this.haloMesh.frustumCulled = false;
+      this.batchGroup.add(this.coreMesh, this.haloMesh);
     }).catch(error => console.error("Surveillance droid model failed to load", error));
   }
 
   spawn() {
     if (!this.source || this.droids.length >= this.targetCount) return false;
     const i = this.droids.length;
-    const root = new THREE.Group();
-    const model = this.source.clone(true);
-    const modelScale = 13 / Math.max(this.sourceSize.y, 0.001);
-    model.scale.setScalar(modelScale);
-    model.position.set(-this.sourceCenter.x * modelScale, -this.sourceCenter.y * modelScale, -this.sourceCenter.z * modelScale);
-    root.add(model);
-
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.8, 12, 8),
-      new THREE.MeshBasicMaterial({ color: 0xb8fbff, transparent: true, opacity: 1, depthWrite: false })
-    );
-    const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(2.25, 12, 8),
-      new THREE.MeshBasicMaterial({ color: 0x39dfff, transparent: true, opacity: 0.5, depthWrite: false })
-    );
-    const bulbY = -this.sourceSize.y * modelScale * 0.42;
-    core.position.y = bulbY;
-    halo.position.y = bulbY;
-    root.add(core, halo);
-
-    const panel = model.getObjectByName("Cube2");
-    if (panel) {
-      const rotationMark = new THREE.Mesh(
-        new THREE.BoxGeometry(1.65, 0.16, 0.1),
-        new THREE.MeshBasicMaterial({ color: 0x68efff, toneMapped: false })
-      );
-      rotationMark.position.set(1.65, 0.46, 0.09);
-      panel.add(rotationMark);
-    }
-
     const horizontal = i % 2 === 0;
     const routeLines = [-200, -150, -100, -50, 0, 50, 100, 150, 200];
     const lane = routeLines[Math.floor(i / 2) % routeLines.length];
     const progress = -210 + seededRandom(i * 97 + 11) * 420;
-    root.position.set(horizontal ? progress : lane, 70, horizontal ? lane : progress);
-    root.rotation.y = horizontal ? Math.PI * 0.5 : 0;
-    this.parent.add(root);
     this.droids.push({
-      root,
-      panel,
-      core,
-      halo,
+      position: new THREE.Vector3(horizontal ? progress : lane, 70, horizontal ? lane : progress),
+      rotationY: horizontal ? Math.PI * 0.5 : 0,
       horizontal,
       direction: i % 4 < 2 ? 1 : -1,
       speed: 10 + seededRandom(i * 53 + 5) * 7,
       phase: seededRandom(i * 71 + 13) * Math.PI * 2,
-      altitudePhase: seededRandom(i * 83 + 17) * Math.PI * 2
+      altitudePhase: seededRandom(i * 83 + 17) * Math.PI * 2,
+      evadeAltitude: 0
     });
+    const count = this.droids.length;
+    this.bodyMesh.count = count;
+    if (this.panelMesh) this.panelMesh.count = count;
+    if (this.markMesh) this.markMesh.count = count;
+    this.coreMesh.count = count;
+    this.haloMesh.count = count;
     return true;
   }
 
@@ -2276,9 +2455,16 @@ class SurveillanceFleet {
         this.spawnTimer = 0.65;
       }
     }
-    for (const droid of this.droids) {
+    if (!this.droids.length || !this.bodyMesh) return;
+    const dummy = this.dummy;
+    const candidate = this.candidate;
+    const toDroid = this.toDroid;
+    const bulbY = this.source.bulbY;
+
+    for (let i = 0; i < this.droids.length; i++) {
+      const droid = this.droids[i];
       const travel = droid.speed * droid.direction * delta;
-      const candidate = droid.root.position.clone();
+      candidate.copy(droid.position);
       if (droid.horizontal) candidate.x += travel;
       else candidate.z += travel;
       let obstacleTop = -Infinity;
@@ -2290,39 +2476,63 @@ class SurveillanceFleet {
           obstacleTop = Math.max(obstacleTop, box.max.y);
         }
       }
-      if (obstacleTop > droid.root.position.y - 8) {
+      if (obstacleTop > droid.position.y - 8) {
         droid.direction *= -1;
-        droid.root.rotation.y += Math.PI;
+        droid.rotationY += Math.PI;
         droid.evadeAltitude = Math.max(droid.evadeAltitude || 0, obstacleTop + 18);
       } else {
-        droid.root.position.x = candidate.x;
-        droid.root.position.z = candidate.z;
+        droid.position.x = candidate.x;
+        droid.position.z = candidate.z;
       }
-      const toDroid = droid.root.position.clone().sub(tankRef.group.position).setY(0);
+      toDroid.subVectors(droid.position, tankRef.group.position).setY(0);
       if (toDroid.lengthSq() < 48 * 48) {
         if (toDroid.lengthSq() < 0.01) toDroid.set(1, 0, 0);
         toDroid.normalize();
-        droid.root.position.addScaledVector(toDroid, delta * 42);
+        droid.position.addScaledVector(toDroid, delta * 42);
         droid.evadeAltitude = Math.max(droid.evadeAltitude || 0, tankRef.group.position.y + 28);
       }
-      const routePosition = droid.horizontal ? droid.root.position.x : droid.root.position.z;
+      const routePosition = droid.horizontal ? droid.position.x : droid.position.z;
       if (Math.abs(routePosition) > 215) {
         droid.direction *= -1;
-        droid.root.rotation.y += Math.PI;
+        droid.rotationY += Math.PI;
       }
       const clearance = 32 + (0.5 + Math.sin(this.elapsed * 0.16 + droid.altitudePhase) * 0.5) * 58;
-      const ground = this.terrain.getHeightAt(droid.root.position.x, droid.root.position.z);
+      const ground = this.terrain.getHeightAt(droid.position.x, droid.position.z);
       const cruiseY = ground + clearance + Math.sin(this.elapsed * 1.15 + droid.phase) * 1.4;
-      droid.root.position.y = THREE.MathUtils.lerp(droid.root.position.y, Math.max(cruiseY, droid.evadeAltitude || 0), Math.min(1, delta * 4));
+      droid.position.y = THREE.MathUtils.lerp(droid.position.y, Math.max(cruiseY, droid.evadeAltitude || 0), Math.min(1, delta * 4));
       droid.evadeAltitude = Math.max(0, (droid.evadeAltitude || 0) - delta * 8);
-      if (droid.panel) droid.panel.rotation.y = this.elapsed * 1.44 + droid.phase;
+
+      dummy.position.copy(droid.position);
+      dummy.rotation.set(0, droid.rotationY, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      this.bodyMesh.setMatrixAt(i, dummy.matrix);
+
+      if (this.panelMesh) {
+        dummy.rotation.set(0, droid.rotationY + this.elapsed * 1.44 + droid.phase, 0);
+        dummy.updateMatrix();
+        this.panelMesh.setMatrixAt(i, dummy.matrix);
+        this.markMesh.setMatrixAt(i, dummy.matrix);
+      }
+
       const pulse = 0.5 + Math.sin(this.elapsed * 4.6 + droid.phase) * 0.5;
-      const flash = Math.sin(this.elapsed * 1.35 + droid.phase) > 0.82 ? 1 : 0.42;
-      droid.core.scale.setScalar(0.85 + pulse * 0.5);
-      droid.halo.scale.setScalar(0.8 + pulse * 0.95);
-      droid.core.material.opacity = 0.66 + pulse * 0.34;
-      droid.halo.material.opacity = (0.2 + pulse * 0.52) * flash;
+      const flash = Math.sin(this.elapsed * 1.35 + droid.phase) > 0.82 ? 1.12 : 0.72;
+      dummy.position.set(droid.position.x, droid.position.y + bulbY, droid.position.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(0.85 + pulse * 0.5);
+      dummy.updateMatrix();
+      this.coreMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.scale.setScalar((0.8 + pulse * 0.95) * flash);
+      dummy.updateMatrix();
+      this.haloMesh.setMatrixAt(i, dummy.matrix);
     }
+
+    this.bodyMesh.instanceMatrix.needsUpdate = true;
+    if (this.panelMesh) this.panelMesh.instanceMatrix.needsUpdate = true;
+    if (this.markMesh) this.markMesh.instanceMatrix.needsUpdate = true;
+    this.coreMesh.instanceMatrix.needsUpdate = true;
+    this.haloMesh.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -2345,11 +2555,17 @@ function addRadioTowerToRoof(parent, x, roofY, z, seed) {
     const spherePosition = sphereMesh.getWorldPosition(new THREE.Vector3());
     parent.worldToLocal(spherePosition);
     const coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, depthWrite: false });
-    const core = new THREE.Mesh(new THREE.SphereGeometry(1.35, 12, 8), coreMaterial);
+    if (!addRadioTowerToRoof.sharedGeo) {
+      addRadioTowerToRoof.sharedGeo = {
+        core: registerSharedGeometry(new THREE.SphereGeometry(1.35, 8, 6)),
+        halo: registerSharedGeometry(new THREE.SphereGeometry(3.8, 8, 6))
+      };
+    }
+    const core = new THREE.Mesh(addRadioTowerToRoof.sharedGeo.core, coreMaterial);
     core.position.copy(spherePosition);
     parent.add(core);
     const haloMaterial = new THREE.MeshBasicMaterial({ color: 0xffe861, transparent: true, opacity: 0.5, depthWrite: false });
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 8), haloMaterial);
+    const halo = new THREE.Mesh(addRadioTowerToRoof.sharedGeo.halo, haloMaterial);
     halo.position.copy(spherePosition);
     parent.add(halo);
     radioTowerEffects.push({ root: parent, sphere: sphereMesh, core, halo, phase: seededRandom(seed + 2) * Math.PI * 2 });
@@ -2811,6 +3027,7 @@ function createFlatPrisonCompound(terrainManager) {
         towers.setMatrixAt(index, matrix);
       });
       towers.instanceMatrix.needsUpdate = true;
+      towers.frustumCulled = false;
       towers.castShadow = material === materials.guardTowerShell;
       towers.receiveShadow = material === materials.guardTowerShell;
       group.add(towers);
@@ -3475,7 +3692,8 @@ class WorldPortalManager {
     this.cooldown = 3;
     terrain.update(tankRef.group.position);
     const compoundVisible = !enteringPrison;
-    for (const tower of [...refuelTowers.towers, ...missileTowers.towers]) tower.group.visible = compoundVisible;
+    refuelTowers.setVisible(compoundVisible);
+    missileTowers.setVisible(compoundVisible);
     hud.status.textContent = enteringPrison ? "Dimensional transit complete. Archived prison city acquired." : "Home compound restored. Helipad approach authorized.";
     statusTimer = 5;
   }
@@ -3705,15 +3923,27 @@ class TacticalGrid {
   }
 
   updateRing(line, centerX, centerZ, radius, lift) {
-    const points = [];
-    for (let i = 0; i < 72; i++) {
-      const angle = i / 72 * Math.PI * 2;
+    const segments = 72;
+    let posAttr = line.geometry.getAttribute("position");
+    if (!posAttr || posAttr.count !== segments) {
+      const array = new Float32Array(segments * 3);
+      posAttr = new THREE.BufferAttribute(array, 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      line.geometry.setAttribute("position", posAttr);
+    }
+    const arr = posAttr.array;
+    const step = (Math.PI * 2) / segments;
+    for (let i = 0; i < segments; i++) {
+      const angle = i * step;
       const x = centerX + Math.cos(angle) * radius;
       const z = centerZ + Math.sin(angle) * radius;
-      points.push(new THREE.Vector3(x, this.terrain.getHeightAt(x, z) + lift, z));
+      const i3 = i * 3;
+      arr[i3] = x;
+      arr[i3 + 1] = this.terrain.getHeightAt(x, z) + lift;
+      arr[i3 + 2] = z;
     }
-    line.geometry.dispose();
-    line.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    posAttr.needsUpdate = true;
+    line.geometry.computeBoundingSphere();
   }
 
   updateCannonMarker(impact) {
@@ -4160,7 +4390,49 @@ class PrisonEscapeManager {
     this.enemyManager = enemyManager;
     this.prisoners = [];
     this.breachPosition = new THREE.Vector3(-200, 0, -200);
-    for (let i = 0; i < CONFIG.prisonEscapeeCount; i++) this.spawn(i);
+    this.dummy = new THREE.Object3D();
+    this.zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.tmpToTank = new THREE.Vector3();
+    this.tmpMuzzle = new THREE.Vector3();
+    this.tmpDir = new THREE.Vector3();
+
+    const dummy = this.dummy;
+    const torsoRaw = new THREE.BoxGeometry(1.15, 1.9, 0.7);
+    const legRaw = new THREE.BoxGeometry(0.32, 1.8, 0.38);
+    const uniformEntries = [];
+    dummy.position.set(0, 2.65, 0); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+    uniformEntries.push({ geometry: torsoRaw, matrix: dummy.matrix.clone() });
+    for (const x of [-0.34, 0.34]) {
+      dummy.position.set(x, 0.9, 0); dummy.updateMatrix();
+      uniformEntries.push({ geometry: legRaw, matrix: dummy.matrix.clone() });
+    }
+    const uniformGeo = registerSharedGeometry(mergeBufferGeometries(uniformEntries));
+    torsoRaw.dispose();
+    legRaw.dispose();
+
+    const headRaw = new THREE.SphereGeometry(0.46, 7, 5);
+    dummy.position.set(0, 4.05, 0); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
+    const headGeo = registerSharedGeometry(mergeBufferGeometries([{ geometry: headRaw, matrix: dummy.matrix.clone() }]));
+    headRaw.dispose();
+
+    const rifleRaw = new THREE.BoxGeometry(0.22, 0.24, 2.25);
+    dummy.position.set(0.62, 2.75, -0.75); dummy.rotation.set(-0.08, 0, 0); dummy.updateMatrix();
+    const rifleGeo = registerSharedGeometry(mergeBufferGeometries([{ geometry: rifleRaw, matrix: dummy.matrix.clone() }]));
+    rifleRaw.dispose();
+
+    const count = CONFIG.prisonEscapeeCount;
+    this.uniformMesh = new THREE.InstancedMesh(uniformGeo, materials.prisonerUniform, count);
+    this.headMesh = new THREE.InstancedMesh(headGeo, materials.prisonerSkin, count);
+    this.rifleMesh = new THREE.InstancedMesh(rifleGeo, materials.darkMetal, count);
+    this.uniformMesh.frustumCulled = false;
+    this.headMesh.frustumCulled = false;
+    this.rifleMesh.frustumCulled = false;
+    this.parent.add(this.uniformMesh, this.headMesh, this.rifleMesh);
+
+    for (let i = 0; i < count; i++) this.spawn(i);
+    this.uniformMesh.instanceMatrix.needsUpdate = true;
+    this.headMesh.instanceMatrix.needsUpdate = true;
+    this.rifleMesh.instanceMatrix.needsUpdate = true;
   }
 
   getEscapeRoute(index) {
@@ -4182,29 +4454,26 @@ class PrisonEscapeManager {
   }
 
   spawn(index) {
-    const group = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.9, 0.7), materials.prisonerUniform);
-    torso.position.y = 2.65;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 7), materials.prisonerSkin);
-    head.position.y = 4.05;
-    group.add(torso, head);
-    for (const x of [-0.34, 0.34]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.8, 0.38), materials.prisonerUniform);
-      leg.position.set(x, 0.9, 0);
-      group.add(leg);
-    }
-    const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 2.25), materials.darkMetal);
-    rifle.position.set(0.62, 2.75, -0.75);
-    rifle.rotation.x = -0.08;
-    group.add(rifle);
+    const group = new THREE.Object3D();
     const route = this.getEscapeRoute(index);
     group.position.copy(route.origin);
     group.position.y = terrain.getHeightAt(group.position.x, group.position.z);
-    this.parent.add(group);
-    this.prisoners.push({ group, rifle, index, origin: route.origin, direction: route.direction, speed: 1.8 + (index % 4) * 0.28, fireTimer: 3 + index * 0.63, stride: index * 0.8, dead: false, respawnTimer: 0 });
+    group.updateMatrix();
+    this.uniformMesh.setMatrixAt(index, group.matrix);
+    this.headMesh.setMatrixAt(index, group.matrix);
+    this.rifleMesh.setMatrixAt(index, group.matrix);
+    this.prisoners.push({ group, index, origin: route.origin, direction: route.direction, speed: 1.8 + (index % 4) * 0.28, fireTimer: 3 + index * 0.63, stride: index * 0.8, dead: false, respawnTimer: 0 });
   }
 
   update(delta, tankRef) {
+    const now = performance.now() * 0.0016;
+    const tx = tankRef.group.position.x;
+    const ty = tankRef.group.position.y;
+    const tz = tankRef.group.position.z;
+    const toTank = this.tmpToTank;
+    const muzzle = this.tmpMuzzle;
+    const direction = this.tmpDir;
+
     for (const prisoner of this.prisoners) {
       if (prisoner.dead) {
         prisoner.respawnTimer -= delta;
@@ -4212,22 +4481,41 @@ class PrisonEscapeManager {
         continue;
       }
       const { group } = prisoner;
-      group.position.addScaledVector(prisoner.direction, prisoner.speed * delta);
-      const side = new THREE.Vector3(-prisoner.direction.z, 0, prisoner.direction.x);
-      group.position.addScaledVector(side, Math.sin(performance.now() * 0.0016 + prisoner.stride) * delta * 0.45);
+      group.position.x += prisoner.direction.x * prisoner.speed * delta;
+      group.position.z += prisoner.direction.z * prisoner.speed * delta;
+      const sway = Math.sin(now + prisoner.stride) * delta * 0.45;
+      group.position.x += -prisoner.direction.z * sway;
+      group.position.z += prisoner.direction.x * sway;
       if (group.position.distanceToSquared(prisoner.origin) > 420 * 420) group.position.copy(prisoner.origin);
       group.position.y = terrain.getHeightAt(group.position.x, group.position.z);
-      const toTank = tankRef.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)).sub(group.position);
+      toTank.set(tx - group.position.x, ty + 1.5 - group.position.y, tz - group.position.z);
       const distance = toTank.length();
       group.rotation.y = Math.atan2(-toTank.x, -toTank.z);
+      group.updateMatrix();
+      this.uniformMesh.setMatrixAt(prisoner.index, group.matrix);
+      this.headMesh.setMatrixAt(prisoner.index, group.matrix);
+      this.rifleMesh.setMatrixAt(prisoner.index, group.matrix);
+
       prisoner.fireTimer -= delta;
       if (distance < 250 && prisoner.fireTimer <= 0) {
         prisoner.fireTimer = 30;
-        const muzzle = prisoner.rifle.localToWorld(new THREE.Vector3(0, 0, -1.25));
-        const direction = tankRef.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)).sub(muzzle).normalize();
-        this.enemyManager.firePrisonerShot(muzzle, direction);
+        const cosY = Math.cos(group.rotation.y);
+        const sinY = Math.sin(group.rotation.y);
+        const lx = 0.62;
+        const ly = 2.85;
+        const lz = -2.0;
+        muzzle.set(
+          group.position.x + lx * cosY + lz * sinY,
+          group.position.y + ly,
+          group.position.z - lx * sinY + lz * cosY
+        );
+        direction.set(tx - muzzle.x, ty + 1.2 - muzzle.y, tz - muzzle.z).normalize();
+        this.enemyManager.firePrisonerShot(muzzle.clone(), direction.clone());
       }
     }
+    this.uniformMesh.instanceMatrix.needsUpdate = true;
+    this.headMesh.instanceMatrix.needsUpdate = true;
+    this.rifleMesh.instanceMatrix.needsUpdate = true;
   }
 
   resetPrisoner(prisoner) {
@@ -4235,14 +4523,22 @@ class PrisonEscapeManager {
     prisoner.fireTimer = 5 + prisoner.index * 2.5;
     prisoner.group.position.copy(prisoner.origin);
     prisoner.group.position.y = terrain.getHeightAt(prisoner.origin.x, prisoner.origin.z);
-    this.parent.add(prisoner.group);
+    prisoner.group.updateMatrix();
+    this.uniformMesh.setMatrixAt(prisoner.index, prisoner.group.matrix);
+    this.headMesh.setMatrixAt(prisoner.index, prisoner.group.matrix);
+    this.rifleMesh.setMatrixAt(prisoner.index, prisoner.group.matrix);
   }
 
   destroyPrisoner(prisoner, shot, position = prisoner.group.position) {
     if (!prisoner || prisoner.dead) return false;
     prisoner.dead = true;
     prisoner.respawnTimer = 8;
-    this.parent.remove(prisoner.group);
+    this.uniformMesh.setMatrixAt(prisoner.index, this.zeroMatrix);
+    this.headMesh.setMatrixAt(prisoner.index, this.zeroMatrix);
+    this.rifleMesh.setMatrixAt(prisoner.index, this.zeroMatrix);
+    this.uniformMesh.instanceMatrix.needsUpdate = true;
+    this.headMesh.instanceMatrix.needsUpdate = true;
+    this.rifleMesh.instanceMatrix.needsUpdate = true;
     destroyedEnemies++;
     runStats.prisonersStopped++;
     registerPlayerHit(shot, position, 100, "prisoner");
@@ -4278,6 +4574,113 @@ class PrisonEscapeManager {
 }
 
 class GiantTarantulaManager {
+  static getSharedAssets() {
+    if (this.sharedAssets) return this.sharedAssets;
+    const chrome = registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0xd8e0e3, metalness: 1, roughness: 0.08, envMapIntensity: 2.8 }));
+    const darkChrome = registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0x4c555a, metalness: 0.96, roughness: 0.2, envMapIntensity: 2.1 }));
+    const mechanism = registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0x080b0d, metalness: 0.88, roughness: 0.3 }));
+    const sensor = registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0x4b0000, emissive: 0xff1c0a, emissiveIntensity: 3.5, metalness: 0.5, roughness: 0.16 }));
+
+    const dummy = new THREE.Object3D();
+    const bake = (list, geometry, pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1]) => {
+      dummy.position.set(...pos);
+      dummy.rotation.set(...rot);
+      dummy.scale.set(...scale);
+      dummy.updateMatrix();
+      list.push({ geometry, matrix: dummy.matrix.clone() });
+    };
+
+    const tempGeos = [];
+    const track = g => { tempGeos.push(g); return g; };
+
+    const bodyChromeEntries = [];
+    const bodyDarkEntries = [];
+    const bodyMechEntries = [];
+    const bodyEyeEntries = [];
+
+    const unitSphere12 = track(new THREE.SphereGeometry(1, 12, 8));
+    bake(bodyChromeEntries, unitSphere12, [0, 7.8, 2.8], [0, 0, 0], [4.5, 3.35, 5.1]);
+    bake(bodyDarkEntries, unitSphere12, [0, 7.45, -2.4], [0, 0, 0], [3.7, 2.35, 3.8]);
+    bake(bodyMechEntries, track(new THREE.BoxGeometry(0.28, 0.2, 8.2)), [0, 11.12, 2.75]);
+
+    const bandGeo = track(new THREE.TorusGeometry(3.25, 0.13, 5, 12, Math.PI));
+    for (const zBand of [-0.1, 2.2, 4.5, 6.65]) {
+      bake(bodyDarkEntries, bandGeo, [0, 8.05, zBand], [Math.PI * 0.5, 0, Math.PI * 0.5], [1.23, 1, 1]);
+    }
+    const cableGeo = track(new THREE.CylinderGeometry(0.1, 0.1, 3.2, 5));
+    for (const side of [-1, 1]) {
+      for (let cableIndex = 0; cableIndex < 3; cableIndex++) {
+        bake(bodyMechEntries, cableGeo, [side * (0.65 + cableIndex * 0.3), 7.1 + cableIndex * 0.14, 0.05], [Math.PI * 0.46, 0, 0]);
+      }
+    }
+    const eyeGeo = track(new THREE.SphereGeometry(0.18, 6, 4));
+    const eyeLayout = [[-0.72, 0.5], [-0.24, 0.68], [0.24, 0.68], [0.72, 0.5], [-0.52, 0.05], [-0.17, 0.18], [0.17, 0.18], [0.52, 0.05]];
+    for (const [eyeX, eyeY] of eyeLayout) bake(bodyEyeEntries, eyeGeo, [eyeX, 8.15 + eyeY, -5.98]);
+
+    const fangGeo = track(new THREE.ConeGeometry(0.38, 2.35, 8));
+    const palpGeo = track(new THREE.CylinderGeometry(0.28, 0.52, 3.8, 6));
+    const spinGeo = track(new THREE.ConeGeometry(0.42, 1.4, 6));
+    for (const side of [-1, 1]) {
+      bake(bodyChromeEntries, fangGeo, [side * 1.05, 5.95, -5.9], [Math.PI * 0.18, 0, 0]);
+      bake(bodyDarkEntries, palpGeo, [side * 2.15, 6.25, -5.2], [-0.45, 0, side * 0.45]);
+      bake(bodyDarkEntries, spinGeo, [side * 0.65, 6.95, 7.9], [Math.PI * 0.5, 0, 0]);
+    }
+
+    const turretMechGeo = registerSharedGeometry(new THREE.CylinderGeometry(1.25, 1.5, 0.7, 10));
+    const turretShellEntries = [];
+    bake(turretShellEntries, track(new THREE.SphereGeometry(1, 10, 6)), [0, 0.55, 0], [0, 0, 0], [1.35, 0.7, 1.7]);
+    const turretDarkGeo = registerSharedGeometry(mergeBufferGeometries(turretShellEntries));
+    const barrelEntries = [];
+    bake(barrelEntries, track(new THREE.CylinderGeometry(0.22, 0.34, 4.2, 8)), [0, 0.55, -2.5], [Math.PI * 0.5, 0, 0]);
+    const turretChromeGeo = registerSharedGeometry(mergeBufferGeometries(barrelEntries));
+
+    // Shared leg segment geometries (merged per joint & material)
+    const coxaGeo = registerSharedGeometry(new THREE.CylinderGeometry(0.5, 0.72, 5.2, 8));
+    const kneeMechEntries = [];
+    bake(kneeMechEntries, track(new THREE.SphereGeometry(0.78, 8, 6)));
+    const actGeo = track(new THREE.CylinderGeometry(0.11, 0.15, 3.7, 5));
+    for (const offset of [-0.42, 0.42]) bake(kneeMechEntries, actGeo, [offset, -2.35, 0.25]);
+    const kneeMechGeo = registerSharedGeometry(mergeBufferGeometries(kneeMechEntries));
+
+    const kneeChromeEntries = [];
+    bake(kneeChromeEntries, track(new THREE.TorusGeometry(0.79, 0.16, 5, 10)), [0, 0, 0], [Math.PI * 0.5, 0, 0]);
+    bake(kneeChromeEntries, track(new THREE.CylinderGeometry(0.4, 0.62, 4.8, 8)), [0, -2.4, 0]);
+    const kneeChromeGeo = registerSharedGeometry(mergeBufferGeometries(kneeChromeEntries));
+
+    const ankleMechGeo = registerSharedGeometry(new THREE.SphereGeometry(0.52, 6, 5));
+    const tibiaEntries = [];
+    bake(tibiaEntries, track(new THREE.CylinderGeometry(0.2, 0.38, 4.15, 6)), [0, -2.2, 0]);
+    const ankleDarkGeo = registerSharedGeometry(mergeBufferGeometries(tibiaEntries));
+
+    const ankleChromeEntries = [];
+    bake(ankleChromeEntries, track(new THREE.TorusGeometry(0.53, 0.11, 5, 8)), [0, 0, 0], [Math.PI * 0.5, 0, 0]);
+    bake(ankleChromeEntries, track(new THREE.BoxGeometry(0.58, 3.05, 0.36)), [0, -2.05, -0.2]);
+    bake(ankleChromeEntries, track(new THREE.ConeGeometry(0.34, 1.8, 6)), [0, -4.55, -0.42], [-0.28, 0, 0]);
+    const ankleChromeGeo = registerSharedGeometry(mergeBufferGeometries(ankleChromeEntries));
+
+    this.sharedAssets = {
+      chrome,
+      darkChrome,
+      mechanism,
+      sensor,
+      bodyChromeGeo: registerSharedGeometry(mergeBufferGeometries(bodyChromeEntries)),
+      bodyDarkGeo: registerSharedGeometry(mergeBufferGeometries(bodyDarkEntries)),
+      bodyMechGeo: registerSharedGeometry(mergeBufferGeometries(bodyMechEntries)),
+      bodyEyesGeo: registerSharedGeometry(mergeBufferGeometries(bodyEyeEntries)),
+      turretMechGeo,
+      turretDarkGeo,
+      turretChromeGeo,
+      coxaGeo,
+      kneeMechGeo,
+      kneeChromeGeo,
+      ankleMechGeo,
+      ankleDarkGeo,
+      ankleChromeGeo
+    };
+    tempGeos.forEach(g => g.dispose());
+    return this.sharedAssets;
+  }
+
   constructor(parent, terrainManager) {
     this.parent = parent;
     this.terrain = terrainManager;
@@ -4288,114 +4691,54 @@ class GiantTarantulaManager {
   }
 
   spawn(x, z, index, spawnParent = this.parent, worldMode = "compound", roamCenter = new THREE.Vector3(), roamRadius = 205) {
+    const assets = GiantTarantulaManager.getSharedAssets();
     const root = new THREE.Group();
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8e0e3, metalness: 1, roughness: 0.08, envMapIntensity: 2.8 });
-    const darkChrome = new THREE.MeshStandardMaterial({ color: 0x4c555a, metalness: 0.96, roughness: 0.2, envMapIntensity: 2.1 });
-    const mechanism = new THREE.MeshStandardMaterial({ color: 0x080b0d, metalness: 0.88, roughness: 0.3 });
-    const sensorMaterial = new THREE.MeshStandardMaterial({ color: 0x4b0000, emissive: 0xff1c0a, emissiveIntensity: 3.5, metalness: 0.5, roughness: 0.16 });
-    const abdomen = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), chrome);
-    abdomen.scale.set(4.5, 3.35, 5.1);
-    abdomen.position.set(0, 7.8, 2.8);
-    const thorax = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 14), darkChrome);
-    thorax.scale.set(3.7, 2.35, 3.8);
-    thorax.position.set(0, 7.45, -2.4);
-    root.add(abdomen, thorax);
+    root.add(
+      new THREE.Mesh(assets.bodyChromeGeo, assets.chrome),
+      new THREE.Mesh(assets.bodyDarkGeo, assets.darkChrome),
+      new THREE.Mesh(assets.bodyMechGeo, assets.mechanism),
+      new THREE.Mesh(assets.bodyEyesGeo, assets.sensor)
+    );
 
-    const dorsalSeam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 8.2), mechanism);
-    dorsalSeam.position.set(0, 11.12, 2.75);
-    root.add(dorsalSeam);
-    for (const zBand of [-0.1, 2.2, 4.5, 6.65]) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(3.25, 0.13, 7, 22, Math.PI), darkChrome);
-      band.scale.set(1.23, 1, 1);
-      band.rotation.x = Math.PI * 0.5;
-      band.rotation.z = Math.PI * 0.5;
-      band.position.set(0, 8.05, zBand);
-      root.add(band);
-    }
-    for (const side of [-1, 1]) {
-      for (let cableIndex = 0; cableIndex < 3; cableIndex++) {
-        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.2, 7), mechanism);
-        cable.position.set(side * (0.65 + cableIndex * 0.3), 7.1 + cableIndex * 0.14, 0.05);
-        cable.rotation.x = Math.PI * 0.46;
-        root.add(cable);
-      }
-    }
-    const eyeMaterial = sensorMaterial;
-    const eyeLayout = [[-0.72, 0.5], [-0.24, 0.68], [0.24, 0.68], [0.72, 0.5], [-0.52, 0.05], [-0.17, 0.18], [0.17, 0.18], [0.52, 0.05]];
-    for (const [eyeX, eyeY] of eyeLayout) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 8), eyeMaterial);
-      eye.position.set(eyeX, 8.15 + eyeY, -5.98);
-      root.add(eye);
-    }
-    for (const side of [-1, 1]) {
-      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.38, 2.35, 12), chrome);
-      fang.position.set(side * 1.05, 5.95, -5.9);
-      fang.rotation.x = Math.PI * 0.18;
-      root.add(fang);
-      const palp = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.52, 3.8, 10), darkChrome);
-      palp.position.set(side * 2.15, 6.25, -5.2);
-      palp.rotation.z = side * 0.45;
-      palp.rotation.x = -0.45;
-      root.add(palp);
-    }
-    for (const side of [-1, 1]) {
-      const spinneret = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.4, 10), darkChrome);
-      spinneret.position.set(side * 0.65, 6.95, 7.9);
-      spinneret.rotation.x = Math.PI * 0.5;
-      root.add(spinneret);
-    }
     const turret = new THREE.Group();
     turret.position.set(0, 11.15, -1.25);
-    const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.5, 0.7, 14), mechanism);
-    const turretShell = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 9), darkChrome);
-    turretShell.scale.set(1.35, 0.7, 1.7);
-    turretShell.position.y = 0.55;
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 4.2, 10), chrome);
-    barrel.rotation.x = Math.PI * 0.5;
-    barrel.position.set(0, 0.55, -2.5);
     const muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0.55, -4.65);
-    turret.add(turretBase, turretShell, barrel, muzzle);
+    turret.add(
+      new THREE.Mesh(assets.turretMechGeo, assets.mechanism),
+      new THREE.Mesh(assets.turretDarkGeo, assets.darkChrome),
+      new THREE.Mesh(assets.turretChromeGeo, assets.chrome),
+      muzzle
+    );
     root.add(turret);
+
     const legs = [];
     for (const side of [-1, 1]) {
       for (let legIndex = 0; legIndex < 4; legIndex++) {
         const hip = new THREE.Group();
         hip.position.set(side * 2.6, 7.45, -4.5 + legIndex * 2.85);
         hip.rotation.y = side * (0.16 + Math.abs(legIndex - 1.5) * 0.2);
-        const coxa = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.72, 5.2, 12), darkChrome);
+        const coxa = new THREE.Mesh(assets.coxaGeo, assets.darkChrome);
         coxa.rotation.z = Math.PI * 0.5;
         coxa.position.x = side * 2.6;
         hip.add(coxa);
+
         const knee = new THREE.Group();
         knee.position.x = side * 5.15;
         knee.rotation.z = side * 0.48;
-        const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.78, 14, 9), mechanism);
-        const kneeCollar = new THREE.Mesh(new THREE.TorusGeometry(0.79, 0.16, 7, 14), chrome);
-        kneeCollar.rotation.x = Math.PI * 0.5;
-        knee.add(kneeJoint, kneeCollar);
-        const femur = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.62, 4.8, 12), chrome);
-        femur.position.y = -2.4;
-        knee.add(femur);
-        for (const offset of [-0.42, 0.42]) {
-          const actuator = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 3.7, 7), mechanism);
-          actuator.position.set(offset, -2.35, 0.25);
-          knee.add(actuator);
-        }
+        knee.add(
+          new THREE.Mesh(assets.kneeMechGeo, assets.mechanism),
+          new THREE.Mesh(assets.kneeChromeGeo, assets.chrome)
+        );
+
         const ankle = new THREE.Group();
         ankle.position.y = -4.7;
         ankle.rotation.z = side * -0.28;
-        const ankleJoint = new THREE.Mesh(new THREE.SphereGeometry(0.52, 12, 8), mechanism);
-        const ankleCollar = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.11, 6, 12), chrome);
-        ankleCollar.rotation.x = Math.PI * 0.5;
-        const tibia = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 4.15, 10), darkChrome);
-        tibia.position.y = -2.2;
-        const shinPlate = new THREE.Mesh(new THREE.BoxGeometry(0.58, 3.05, 0.36), chrome);
-        shinPlate.position.set(0, -2.05, -0.2);
-        const foot = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.8, 9), chrome);
-        foot.position.set(0, -4.55, -0.42);
-        foot.rotation.x = -0.28;
-        ankle.add(ankleJoint, ankleCollar, tibia, shinPlate, foot);
+        ankle.add(
+          new THREE.Mesh(assets.ankleMechGeo, assets.mechanism),
+          new THREE.Mesh(assets.ankleDarkGeo, assets.darkChrome),
+          new THREE.Mesh(assets.ankleChromeGeo, assets.chrome)
+        );
         knee.add(ankle);
         hip.add(knee);
         root.add(hip);
@@ -4547,7 +4890,7 @@ class WingmanUnit {
     this.rearEnergyLevel = 0.18;
     this.supplyQueue = [];
     this.patrolPhase = index * Math.PI;
-    this.build();
+    this.buildOptimizedWingman();
     this.group.scale.setScalar(0.46);
     const startAngle = index ? -0.72 : 0.72;
     this.group.position.set(Math.sin(startAngle) * 38, 5.5, Math.cos(startAngle) * 38);
@@ -4610,98 +4953,92 @@ class WingmanUnit {
 
   buildOptimizedWingman() {
     if (!this.constructor.sharedWingmanAssets) {
+      const dummy = new THREE.Object3D();
+      const chromeEntries = [];
+      const trimEntries = [];
+      const addBaked = (list, geometry, position, scale = 1, rotation = [0, 0, 0]) => {
+        dummy.position.set(...position);
+        dummy.rotation.set(...rotation);
+        if (typeof scale === "number") dummy.scale.setScalar(scale);
+        else dummy.scale.set(...scale);
+        dummy.updateMatrix();
+        list.push({ geometry, matrix: dummy.matrix.clone() });
+      };
+      const boxBody = new THREE.BoxGeometry(6.0, 1.0, 8.8);
+      const boxBelly = new THREE.BoxGeometry(6.0, 0.36, 8.85);
+      const boxPod = new THREE.BoxGeometry(1.55, 1.0, 2.95);
+      const boxProw = new THREE.BoxGeometry(2.35, 0.4, 1.4);
+      const cylTail = new THREE.CylinderGeometry(0.62, 0.8, 1.2, 8);
+      const boxWing = new THREE.BoxGeometry(2.05, 0.22, 1.4);
+      const boxTurret = new THREE.BoxGeometry(1.55, 0.7, 1.55);
+      const cylBarrel = new THREE.CylinderGeometry(0.16, 0.18, 4.35, 8);
+      const cylWheel = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 8);
+
+      addBaked(chromeEntries, boxBody, [0, 2.4, 0.45]);
+      addBaked(trimEntries, boxBelly, [0, 1.75, -0.15]);
+      for (const x of [-3.15, 3.15]) {
+        addBaked(trimEntries, boxPod, [x, 2.95, -1.2]);
+        addBaked(chromeEntries, boxWing, [x, 2.58, 1.35]);
+        addBaked(trimEntries, cylWheel, [x, 1.36, 1.92]);
+        addBaked(trimEntries, cylWheel, [x, 1.36, -3.42]);
+      }
+      addBaked(chromeEntries, boxPod, [0, 2.9, -4.3]);
+      addBaked(chromeEntries, boxWing, [-2.58, 2.58, -3.3]);
+      addBaked(chromeEntries, boxWing, [2.58, 2.58, -3.3]);
+      addBaked(chromeEntries, boxWing, [0, 2.58, 0.35], 1.42);
+      addBaked(trimEntries, boxProw, [0, 3.05, -4.55]);
+      addBaked(trimEntries, cylTail, [0, 3.0, 4.8], [1, 1, 1.18]);
+      addBaked(trimEntries, boxWing, [0, 3.05, 3.9], [1.1, 1, 1]);
+      addBaked(chromeEntries, boxTurret, [0, 2.95, -0.4]);
+      addBaked(trimEntries, cylBarrel, [0, 3.33, -2.75], 1, [Math.PI / 2, 0, 0]);
+
+      const mergedChrome = registerSharedGeometry(mergeBufferGeometries(chromeEntries));
+      const mergedTrim = registerSharedGeometry(mergeBufferGeometries(trimEntries));
+      [boxBody, boxBelly, boxPod, boxProw, cylTail, boxWing, boxTurret, cylBarrel, cylWheel].forEach(g => g.dispose());
+
       this.constructor.sharedWingmanAssets = {
-        body: new THREE.BoxGeometry(6.0, 1.0, 8.8),
-        belly: new THREE.BoxGeometry(6.0, 0.36, 8.85),
-        pod: new THREE.BoxGeometry(1.55, 1.0, 2.95),
-        prow: new THREE.BoxGeometry(2.35, 0.4, 1.4),
-        tail: new THREE.CylinderGeometry(0.62, 0.8, 1.2, 8),
-        wing: new THREE.BoxGeometry(2.05, 0.22, 1.4),
-        turret: new THREE.BoxGeometry(1.55, 0.7, 1.55),
-        barrel: new THREE.CylinderGeometry(0.16, 0.18, 4.35, 8),
-        wheel: new THREE.CylinderGeometry(0.36, 0.36, 0.28, 8),
-        rearCoreMaterial: new THREE.MeshBasicMaterial({
-          color: 0x33bfff,
-          transparent: true,
-          opacity: 0.22,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false
-        }),
-        rearHaloMaterial: new THREE.MeshBasicMaterial({
-          color: 0x168dff,
-          transparent: true,
-          opacity: 0.11,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false
-        })
+        mergedChrome,
+        mergedTrim,
+        thrusterCoreGeo: registerSharedGeometry(new THREE.CircleGeometry(0.31, 10)),
+        thrusterHaloGeo: registerSharedGeometry(new THREE.CircleGeometry(0.57, 10)),
+        beaconGeo: registerSharedGeometry(new THREE.SphereGeometry(0.32, 8, 6))
       };
     }
 
     const assets = this.constructor.sharedWingmanAssets;
-    const chrome = materials.wingmanChrome;
-    const trim = materials.wingmanTrim;
-    const addPart = (geometry, material, position, scale = 1, rotation = [0, 0, 0]) => {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(...position);
-      mesh.rotation.set(...rotation);
-      if (typeof scale === "number") {
-        mesh.scale.setScalar(scale);
-      } else {
-        mesh.scale.set(...scale);
-      }
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      this.group.add(mesh);
-      return mesh;
-    };
+    this.group.add(
+      new THREE.Mesh(assets.mergedChrome, materials.wingmanChrome),
+      new THREE.Mesh(assets.mergedTrim, materials.wingmanTrim)
+    );
 
-    addPart(assets.body, chrome, [0, 2.4, 0.45]);
-    addPart(assets.belly, trim, [0, 1.75, -0.15]);
-    for (const x of [-3.15, 3.15]) {
-      addPart(assets.pod, trim, [x, 2.95, -1.2]);
-      addPart(assets.wing, chrome, [x, 2.58, 1.35]);
-    }
-    addPart(assets.pod, chrome, [0, 2.9, -4.3]);
-    addPart(assets.wing, chrome, [-2.58, 2.58, -3.3]);
-    addPart(assets.wing, chrome, [2.58, 2.58, -3.3]);
-    addPart(assets.wing, chrome, [0, 2.58, 0.35], 1.42);
-    addPart(assets.prow, trim, [0, 3.05, -4.55]);
-    addPart(assets.tail, trim, [0, 3.0, 4.8], [1, 1, 1.18]);
-    addPart(assets.wing, trim, [0, 3.05, 3.9], [1.1, 0, 0]);
-
-    const cannonBase = addPart(assets.turret, chrome, [0, 2.95, -0.4]);
-    const cannon = new THREE.Mesh(assets.barrel, trim);
-    cannon.position.set(0, 0.38, -2.35);
-    cannon.rotation.x = Math.PI / 2;
-    cannon.castShadow = false;
-    cannon.receiveShadow = false;
-    cannonBase.add(cannon);
-    this.group.add(cannonBase);
-
-    for (const x of [-3.15, 3.15]) {
-      addPart(assets.wheel, trim, [x, 1.36, 1.92]);
-      addPart(assets.wheel, trim, [x, 1.36, -3.42]);
-    }
-
+    const coreMaterial = new THREE.MeshBasicMaterial({
+      color: 0x33bfff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const haloMaterial = new THREE.MeshBasicMaterial({
+      color: 0x168dff,
+      transparent: true,
+      opacity: 0.11,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
     this.rearThrusters = [];
     for (const x of [-1.05, 1.05]) {
-      const core = new THREE.Mesh(new THREE.CircleGeometry(0.31, 12), assets.rearCoreMaterial);
-      const halo = new THREE.Mesh(new THREE.CircleGeometry(0.57, 12), assets.rearHaloMaterial);
-      core.position.set(x, 2.7, 4.85);
-      halo.position.set(x, 2.7, 4.84);
-      core.rotation.x = Math.PI * 0.5;
-      halo.rotation.x = Math.PI * 0.5;
-      const engineLight = new THREE.PointLight(0x35cfff, 0.45, 14, 2);
-      engineLight.position.set(x, 2.7, 5.2);
-      engineLight.castShadow = false;
-      this.group.add(core, halo, engineLight);
-      this.rearThrusters.push({ core, halo, engineLight });
+      const core = new THREE.Mesh(assets.thrusterCoreGeo, coreMaterial);
+      const halo = new THREE.Mesh(assets.thrusterHaloGeo, haloMaterial);
+      core.position.set(x, 2.7, 4.95);
+      halo.position.set(x, 2.7, 4.92);
+      this.group.add(halo, core);
+      this.rearThrusters.push({ core, halo });
     }
 
     const beaconMaterial = new THREE.MeshBasicMaterial({ color: this.index ? 0x6effa8 : 0x65dfff, transparent: true, opacity: 0.95 });
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 7), beaconMaterial);
+    const beacon = new THREE.Mesh(assets.beaconGeo, beaconMaterial);
     beacon.position.set(0, 4.5, 0.4);
     this.group.add(beacon);
     this.muzzle = new THREE.Object3D();
@@ -4744,7 +5081,7 @@ class WingmanUnit {
       thruster.core.scale.setScalar(0.86 + heat * 0.34);
       thruster.halo.material.opacity = 0.06 + heat * 0.3;
       thruster.halo.scale.setScalar(0.92 + heat * 0.52);
-      thruster.engineLight.intensity = 0.32 + heat * 2.4;
+      if (thruster.engineLight) thruster.engineLight.intensity = 0.32 + heat * 2.4;
     }
     let destination;
     let targetPrisoner = null;
@@ -4902,26 +5239,52 @@ class GroundEnemyTank {
   }
 
   build() {
-    const armor = new THREE.MeshStandardMaterial({ color: this.missileArmor ? 0x8fdfff : 0xaeb4b8, emissive: this.missileArmor ? 0x123d55 : 0x000000, emissiveIntensity: this.missileArmor ? 0.55 : 0, metalness: 0.72, roughness: 0.4 });
-    const turretArmor = new THREE.MeshStandardMaterial({ color: this.missileArmor ? 0xc3f1ff : 0xd6dadd, emissive: this.missileArmor ? 0x174c64 : 0x000000, emissiveIntensity: this.missileArmor ? 0.62 : 0, metalness: 0.7, roughness: 0.36 });
-    const addBox = (size, position, material = armor, parent = this.group) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
-      mesh.position.set(...position);
-      parent.add(mesh);
-      return mesh;
-    };
-    addBox([7.6, 1.25, 10.2], [0, 1.15, 0]);
-    addBox([8.8, 0.75, 2.0], [0, 0.45, -3.8], materials.darkMetal);
-    addBox([8.8, 0.75, 2.0], [0, 0.45, 3.8], materials.darkMetal);
+    if (!GroundEnemyTank.sharedAssets) {
+      const dummy = new THREE.Object3D();
+      const trackRaw = new THREE.BoxGeometry(8.8, 0.75, 2.0);
+      const trackEntries = [];
+      for (const z of [-3.8, 3.8]) {
+        dummy.position.set(0, 0.45, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        trackEntries.push({ geometry: trackRaw, matrix: dummy.matrix.clone() });
+      }
+      const tracksGeo = registerSharedGeometry(mergeBufferGeometries(trackEntries));
+      trackRaw.dispose();
+
+      GroundEnemyTank.sharedAssets = {
+        hullGeo: registerSharedGeometry(new THREE.BoxGeometry(7.6, 1.25, 10.2)),
+        tracksGeo,
+        turretGeo: registerSharedGeometry(new THREE.BoxGeometry(4.2, 1.25, 4.2)),
+        barrelGeo: registerSharedGeometry(new THREE.CylinderGeometry(0.28, 0.42, 8.5, 8)),
+        eyeGeo: registerSharedGeometry(new THREE.BoxGeometry(1.4, 0.24, 0.18)),
+        armor: registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0xaeb4b8, metalness: 0.72, roughness: 0.4 })),
+        turretArmor: registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0xd6dadd, metalness: 0.7, roughness: 0.36 })),
+        missileArmor: registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0x8fdfff, emissive: 0x123d55, emissiveIntensity: 0.55, metalness: 0.72, roughness: 0.4 })),
+        missileTurretArmor: registerSharedMaterial(new THREE.MeshStandardMaterial({ color: 0xc3f1ff, emissive: 0x174c64, emissiveIntensity: 0.62, metalness: 0.7, roughness: 0.36 }))
+      };
+    }
+    const assets = GroundEnemyTank.sharedAssets;
+    const armor = this.missileArmor ? assets.missileArmor : assets.armor;
+    const turretArmor = this.missileArmor ? assets.missileTurretArmor : assets.turretArmor;
+
+    const hull = new THREE.Mesh(assets.hullGeo, armor);
+    hull.position.set(0, 1.15, 0);
+    const tracks = new THREE.Mesh(assets.tracksGeo, materials.darkMetal);
+    this.group.add(hull, tracks);
+
     this.turret.position.set(0, 2.1, -0.4);
-    addBox([4.2, 1.25, 4.2], [0, 0.55, 0], turretArmor, this.turret);
+    const turretMesh = new THREE.Mesh(assets.turretGeo, turretArmor);
+    turretMesh.position.set(0, 0.55, 0);
+    this.turret.add(turretMesh);
     this.cannonPivot.position.set(0, 0.55, -1.45);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 8.5, 12), turretArmor);
+    const barrel = new THREE.Mesh(assets.barrelGeo, turretArmor);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0, -4.25);
     this.cannonPivot.add(barrel);
     this.turret.add(this.cannonPivot);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.24, 0.18), materials.redEye);
+    const eye = new THREE.Mesh(assets.eyeGeo, materials.redEye);
     eye.position.set(0, 1.3, -2.15);
     this.turret.add(eye);
     this.group.add(this.turret);
@@ -5426,15 +5789,25 @@ function loadRefuelTowerModel() {
   if (refuelTowerModelPromise) return refuelTowerModelPromise;
 
   refuelTowerModelPromise = new Promise((resolve, reject) => {
-    const path = "assets/models/";
-    const materialLoader = new THREE.MTLLoader();
-    materialLoader.setPath(path);
-    materialLoader.load("Fuel-Tower_001.mtl?v=embedded-assets-1", materials => {
-      materials.preload();
-      const objectLoader = new THREE.OBJLoader();
-      objectLoader.setMaterials(materials);
-      objectLoader.setPath(path);
-      objectLoader.load("Fuel-Tower_001.obj?v=embedded-assets-1", resolve, undefined, reject);
+    const objectLoader = new THREE.OBJLoader();
+    objectLoader.load("assets/models/Fuel-Tower_001.obj?v=fuel-tower-2", source => {
+      const bounds = new THREE.Box3().setFromObject(source);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const normScale = 1 / Math.max(size.y, 0.001);
+      const matrix = new THREE.Matrix4()
+        .makeTranslation(-center.x * normScale, -bounds.min.y * normScale, -center.z * normScale)
+        .multiply(new THREE.Matrix4().makeScale(normScale, normScale, normScale));
+      const entries = [];
+      source.traverse(child => {
+        if (!child.isMesh) return;
+        entries.push({ geometry: child.geometry, matrix });
+      });
+      const merged = registerSharedGeometry(mergeBufferGeometries(entries));
+      source.traverse(child => {
+        if (child.isMesh && child.geometry) child.geometry.dispose();
+      });
+      resolve(merged);
     }, undefined, reject);
   });
 
@@ -5446,32 +5819,96 @@ class RefuelTowerManager {
     this.parent = parent;
     this.terrain = terrainManager;
     this.towers = [];
+    this.batchGroup = new THREE.Group();
+    this.parent.add(this.batchGroup);
+    this.dummy = new THREE.Object3D();
+    this.zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.glowMat = new THREE.MeshBasicMaterial({ color: 0x009dff, transparent: true, opacity: 0.65, depthWrite: false });
+    this.coreMat = new THREE.MeshBasicMaterial({ color: 0x2ed7ff, transparent: true, opacity: 0.8, depthWrite: false });
+    this.towerMat = new THREE.MeshStandardMaterial({
+      color: 0x008be8,
+      emissive: 0x003b80,
+      metalness: 0.68,
+      roughness: 0.3
+    });
     this.spawnTowers();
+  }
+
+  setVisible(visible) {
+    this.batchGroup.visible = visible;
   }
 
   spawnTowers() {
     const positions = getCompoundSupplyPositions("fuel");
-    for (let i = 0; i < positions.length; i++) {
+    const count = positions.length;
+    const gateGeo = registerSharedGeometry(new THREE.TorusGeometry(CONFIG.refuelTowerRadius, 0.16, 6, 24));
+    gateGeo.rotateX(Math.PI * 0.5);
+    const beaconGeo = registerSharedGeometry(new THREE.SphereGeometry(0.82, 8, 6));
+    this.gateMesh = new THREE.InstancedMesh(gateGeo, this.glowMat, count);
+    this.beaconMesh = new THREE.InstancedMesh(beaconGeo, this.coreMat, count);
+    this.gateMesh.frustumCulled = false;
+    this.beaconMesh.frustumCulled = false;
+    this.batchGroup.add(this.gateMesh, this.beaconMesh);
+
+    for (let i = 0; i < count; i++) {
       const { x, z } = positions[i];
       this.terrain.reserveClearZone(x, z, CONFIG.refuelTowerRadius + CONFIG.tankCollisionRadius + 11);
-      const tower = new RefuelTower(i, this.terrain, x, z);
-      this.parent.add(tower.group);
-      registerUniverseTarget(tower.group, CONFIG.refuelTowerRadius + 2.5, { playerDestructible: false });
+      const y = this.terrain.getHeightAt(x, z);
+      const height = 22 + (i % 4) * 3;
+      const anchor = new THREE.Object3D();
+      anchor.position.set(x, y, z);
+      this.batchGroup.add(anchor);
+      const tower = { index: i, group: anchor, height, pulse: 0, consumed: false };
+      registerUniverseTarget(anchor, CONFIG.refuelTowerRadius + 2.5, { playerDestructible: false });
       this.towers.push(tower);
+
+      this.dummy.position.set(x, y + 6.2, z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      this.gateMesh.setMatrixAt(i, this.dummy.matrix);
+
+      this.dummy.position.set(x, y + height + 1.55, z);
+      this.dummy.updateMatrix();
+      this.beaconMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    this.gateMesh.instanceMatrix.needsUpdate = true;
+    this.beaconMesh.instanceMatrix.needsUpdate = true;
+
+    loadRefuelTowerModel().then(geometry => {
+      this.towerMesh = new THREE.InstancedMesh(geometry, this.towerMat, count);
+      this.towerMesh.frustumCulled = false;
+      for (const tower of this.towers) {
+        if (tower.consumed) {
+          this.towerMesh.setMatrixAt(tower.index, this.zeroMatrix);
+        } else {
+          this.dummy.position.copy(tower.group.position);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.setScalar(tower.height);
+          this.dummy.updateMatrix();
+          this.towerMesh.setMatrixAt(tower.index, this.dummy.matrix);
+        }
+      }
+      this.towerMesh.instanceMatrix.needsUpdate = true;
+      this.batchGroup.add(this.towerMesh);
+    }).catch(error => console.error("Fuel tower model failed to load", error));
   }
 
   update(delta, tankRef) {
+    if (!this.batchGroup.visible) return;
+    const blink = 0.45 + Math.sin(performance.now() * 0.004) * 0.22;
+    this.glowMat.opacity = 0.42 + blink * 0.2;
+    this.coreMat.opacity = 0.55 + blink * 0.26;
+    const tx = tankRef.group.position.x;
+    const ty = tankRef.group.position.y;
+    const tz = tankRef.group.position.z;
+    const radiusSq = CONFIG.refuelTowerRadius * CONFIG.refuelTowerRadius;
+
     for (const tower of this.towers) {
-      if (!tower.group.parent) continue;
-      tower.update(delta);
-      const dx = tankRef.group.position.x - tower.group.position.x;
-      const dz = tankRef.group.position.z - tower.group.position.z;
-      const horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-      const aboveBase = tankRef.group.position.y >= tower.group.position.y - 2;
-      const belowTop = tankRef.group.position.y <= tower.group.position.y + tower.height + 6;
-      const insideStation = horizontalDistance <= CONFIG.refuelTowerRadius && aboveBase && belowTop;
-      if (insideStation) {
+      if (tower.consumed || !tower.group.parent) continue;
+      const dx = tx - tower.group.position.x;
+      const dz = tz - tower.group.position.z;
+      if (dx * dx + dz * dz <= radiusSq && ty >= tower.group.position.y - 2 && ty <= tower.group.position.y + tower.height + 6) {
         resupplyTank();
         audio.playResupplyClick();
         this.consumeTower(tower);
@@ -5483,75 +5920,15 @@ class RefuelTowerManager {
     const targetIndex = universeTargets.findIndex(target => target.object === tower.group);
     if (targetIndex >= 0) universeTargets.splice(targetIndex, 1);
     if (tower.group.parent) tower.group.parent.remove(tower.group);
-    disposeObject(tower.group);
     tower.consumed = true;
-  }
-}
-
-class RefuelTower {
-  constructor(index, terrainManager, x, z) {
-    this.index = index;
-    this.group = new THREE.Group();
-    this.height = 22 + (index % 4) * 3;
-    this.pulse = 0;
-    this.consumed = false;
-    const y = terrainManager.getHeightAt(x, z);
-    this.group.position.set(x, y, z);
-    this.build();
-  }
-
-  build() {
-    this.glowMat = new THREE.MeshBasicMaterial({ color: 0x009dff, transparent: true, opacity: 0.9, depthWrite: false });
-    this.coreMat = new THREE.MeshBasicMaterial({ color: 0x2ed7ff, transparent: true, opacity: 1, depthWrite: false });
-
-    loadRefuelTowerModel().then(source => {
-      if (this.consumed || !this.group.parent) return;
-      const model = source.clone(true);
-      model.traverse(child => {
-        if (!child.isMesh) return;
-        child.geometry = child.geometry.clone();
-        child.material = child.material.clone();
-        child.material.color.setHex(0x008be8);
-        if (child.material.emissive) child.material.emissive.setHex(0x003b80);
-        child.material.metalness = 0.68;
-        child.material.roughness = 0.3;
-        child.castShadow = true;
-        child.receiveShadow = true;
-      });
-
-      const bounds = new THREE.Box3().setFromObject(model);
-      const size = bounds.getSize(new THREE.Vector3());
-      const center = bounds.getCenter(new THREE.Vector3());
-      const scale = this.height / Math.max(size.y, 0.001);
-      model.scale.setScalar(scale);
-      model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-      this.group.add(model);
-      this.model = model;
-    }).catch(error => {
-      console.error("Fuel tower model failed to load", error);
-    });
-
-    const gate = new THREE.Mesh(new THREE.TorusGeometry(CONFIG.refuelTowerRadius, 0.16, 8, 48), this.glowMat);
-    gate.position.y = 6.2;
-    gate.rotation.x = Math.PI * 0.5;
-    this.group.add(gate);
-    this.gate = gate;
-
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.82, 12, 8), this.coreMat);
-    beacon.position.y = this.height + 1.55;
-    this.group.add(beacon);
-    this.beacon = beacon;
-  }
-
-  update(delta) {
-    this.pulse = Math.max(0, this.pulse - delta * 1.8);
-    const blink = 0.45 + Math.sin(performance.now() * 0.004 + this.index) * 0.22;
-    const refillFlash = this.pulse * 0.55;
-    this.glowMat.opacity = 0.42 + blink * 0.2 + refillFlash;
-    this.coreMat.opacity = 0.55 + blink * 0.26 + refillFlash;
-    const scale = 1 + this.pulse * 0.16;
-    this.gate.scale.set(scale, scale, scale);
-    this.beacon.scale.setScalar(1 + this.pulse * 0.55);
+    this.gateMesh.setMatrixAt(tower.index, this.zeroMatrix);
+    this.gateMesh.instanceMatrix.needsUpdate = true;
+    this.beaconMesh.setMatrixAt(tower.index, this.zeroMatrix);
+    this.beaconMesh.instanceMatrix.needsUpdate = true;
+    if (this.towerMesh) {
+      this.towerMesh.setMatrixAt(tower.index, this.zeroMatrix);
+      this.towerMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -5560,28 +5937,106 @@ class MissileTowerManager {
     this.parent = parent;
     this.terrain = terrainManager;
     this.towers = [];
+    this.batchGroup = new THREE.Group();
+    this.parent.add(this.batchGroup);
+    this.dummy = new THREE.Object3D();
+    this.zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.pulse = 0;
+    this.glowMat = new THREE.MeshBasicMaterial({ color: 0xff142f, transparent: true, opacity: 0.72, depthWrite: false });
+    this.coreMat = new THREE.MeshBasicMaterial({ color: 0xff5668, transparent: true, opacity: 0.85, depthWrite: false });
+    this.towerMat = new THREE.MeshStandardMaterial({
+      color: 0xf01832,
+      emissive: 0x8f0018,
+      emissiveIntensity: 1.8,
+      metalness: 0.62,
+      roughness: 0.28
+    });
     const positions = getCompoundSupplyPositions("missile");
-    for (let i = 0; i < positions.length; i++) {
+    const count = positions.length;
+    const gateGeo = registerSharedGeometry(new THREE.TorusGeometry(CONFIG.missileTowerRadius, 0.22, 6, 24));
+    gateGeo.rotateX(Math.PI * 0.5);
+    const beaconGeo = registerSharedGeometry(new THREE.OctahedronGeometry(1.05, 0));
+    this.gateMesh = new THREE.InstancedMesh(gateGeo, this.glowMat, count);
+    this.beaconMesh = new THREE.InstancedMesh(beaconGeo, this.coreMat, count);
+    this.gateMesh.frustumCulled = false;
+    this.beaconMesh.frustumCulled = false;
+    this.batchGroup.add(this.gateMesh, this.beaconMesh);
+
+    for (let i = 0; i < count; i++) {
       const { x, z } = positions[i];
       this.terrain.reserveClearZone(x, z, CONFIG.missileTowerRadius + CONFIG.tankCollisionRadius + 8);
-      const tower = new MissileTower(i, this.terrain, x, z);
-      this.parent.add(tower.group);
-      registerUniverseTarget(tower.group, CONFIG.missileTowerRadius + 2.5, { playerDestructible: false });
+      const y = this.terrain.getHeightAt(x, z);
+      const height = 25 + (i % 2) * 4;
+      const anchor = new THREE.Object3D();
+      anchor.position.set(x, y, z);
+      this.batchGroup.add(anchor);
+      const tower = { index: i, group: anchor, height, consumed: false };
+      registerUniverseTarget(anchor, CONFIG.missileTowerRadius + 2.5, { playerDestructible: false });
       this.towers.push(tower);
+
+      this.dummy.position.set(x, y + 6.2, z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      this.gateMesh.setMatrixAt(i, this.dummy.matrix);
+
+      this.dummy.position.set(x, y + height + 1.7, z);
+      this.dummy.updateMatrix();
+      this.beaconMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    this.gateMesh.instanceMatrix.needsUpdate = true;
+    this.beaconMesh.instanceMatrix.needsUpdate = true;
+
+    loadRefuelTowerModel().then(geometry => {
+      this.towerMesh = new THREE.InstancedMesh(geometry, this.towerMat, count);
+      this.towerMesh.frustumCulled = false;
+      for (const tower of this.towers) {
+        if (tower.consumed) {
+          this.towerMesh.setMatrixAt(tower.index, this.zeroMatrix);
+        } else {
+          this.dummy.position.copy(tower.group.position);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.setScalar(tower.height);
+          this.dummy.updateMatrix();
+          this.towerMesh.setMatrixAt(tower.index, this.dummy.matrix);
+        }
+      }
+      this.towerMesh.instanceMatrix.needsUpdate = true;
+      this.batchGroup.add(this.towerMesh);
+    }).catch(error => console.error("Missile tower model failed to load", error));
+  }
+
+  setVisible(visible) {
+    this.batchGroup.visible = visible;
   }
 
   update(delta, tankRef) {
+    if (!this.batchGroup.visible) return;
+    this.pulse += delta;
+    const wave = 0.5 + Math.sin(this.pulse * 5.5) * 0.5;
+    this.glowMat.opacity = 0.5 + wave * 0.35;
+    this.coreMat.opacity = 0.65 + wave * 0.35;
+
+    const beaconSpin = this.pulse * 1.8;
+    const beaconScale = 0.9 + wave * 0.32;
+    const canReload = tankRef.getMissileCount() < 4;
+    const tx = tankRef.group.position.x;
+    const ty = tankRef.group.position.y;
+    const tz = tankRef.group.position.z;
+    const radiusSq = CONFIG.missileTowerRadius * CONFIG.missileTowerRadius;
+
     for (const tower of this.towers) {
-      if (!tower.group.parent) continue;
-      tower.update(delta);
-      if (tankRef.getMissileCount() >= 4) continue;
-      const dx = tankRef.group.position.x - tower.group.position.x;
-      const dz = tankRef.group.position.z - tower.group.position.z;
-      const horizontalDistance = Math.hypot(dx, dz);
-      const insideHeight = tankRef.group.position.y >= tower.group.position.y - 2 &&
-        tankRef.group.position.y <= tower.group.position.y + tower.height + 6;
-      if (horizontalDistance <= CONFIG.missileTowerRadius && insideHeight) {
+      if (tower.consumed || !tower.group.parent) continue;
+      this.dummy.position.set(tower.group.position.x, tower.group.position.y + tower.height + 1.7, tower.group.position.z);
+      this.dummy.rotation.set(0, beaconSpin + tower.index, 0);
+      this.dummy.scale.setScalar(beaconScale);
+      this.dummy.updateMatrix();
+      this.beaconMesh.setMatrixAt(tower.index, this.dummy.matrix);
+
+      if (!canReload) continue;
+      const dx = tx - tower.group.position.x;
+      const dz = tz - tower.group.position.z;
+      if (dx * dx + dz * dz <= radiusSq && ty >= tower.group.position.y - 2 && ty <= tower.group.position.y + tower.height + 6) {
         tankRef.reloadMissiles();
         hud.status.textContent = "Missile battery reloaded: four rockets armed.";
         statusTimer = 4;
@@ -5589,72 +6044,22 @@ class MissileTowerManager {
         this.consumeTower(tower);
       }
     }
+    this.beaconMesh.instanceMatrix.needsUpdate = true;
   }
 
   consumeTower(tower) {
     const targetIndex = universeTargets.findIndex(target => target.object === tower.group);
     if (targetIndex >= 0) universeTargets.splice(targetIndex, 1);
     if (tower.group.parent) tower.group.parent.remove(tower.group);
-    disposeObject(tower.group);
     tower.consumed = true;
-  }
-}
-
-class MissileTower {
-  constructor(index, terrainManager, x, z) {
-    this.index = index;
-    this.group = new THREE.Group();
-    this.height = 25 + (index % 2) * 4;
-    this.pulse = 0;
-    this.consumed = false;
-    this.group.position.set(x, terrainManager.getHeightAt(x, z), z);
-    this.build();
-  }
-
-  build() {
-    this.glowMat = new THREE.MeshBasicMaterial({ color: 0xff142f, transparent: true, opacity: 0.92, depthWrite: false });
-    this.coreMat = new THREE.MeshBasicMaterial({ color: 0xff5668, transparent: true, opacity: 1, depthWrite: false });
-    loadRefuelTowerModel().then(source => {
-      if (this.consumed || !this.group.parent) return;
-      const model = source.clone(true);
-      model.traverse(child => {
-        if (!child.isMesh) return;
-        child.geometry = child.geometry.clone();
-        child.material = child.material.clone();
-        child.material.color.setHex(0xf01832);
-        if (child.material.emissive) {
-          child.material.emissive.setHex(0x8f0018);
-          child.material.emissiveIntensity = 1.8;
-        }
-        child.material.metalness = 0.62;
-        child.material.roughness = 0.28;
-      });
-      const bounds = new THREE.Box3().setFromObject(model);
-      const size = bounds.getSize(new THREE.Vector3());
-      const center = bounds.getCenter(new THREE.Vector3());
-      const scale = this.height / Math.max(size.y, 0.001);
-      model.scale.setScalar(scale);
-      model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-      this.group.add(model);
-    }).catch(error => console.error("Missile tower model failed to load", error));
-
-    this.gate = new THREE.Mesh(new THREE.TorusGeometry(CONFIG.missileTowerRadius, 0.22, 8, 48), this.glowMat);
-    this.gate.position.y = 6.2;
-    this.gate.rotation.x = Math.PI * 0.5;
-    this.group.add(this.gate);
-    this.beacon = new THREE.Mesh(new THREE.OctahedronGeometry(1.05, 0), this.coreMat);
-    this.beacon.position.y = this.height + 1.7;
-    this.group.add(this.beacon);
-  }
-
-  update(delta) {
-    this.pulse += delta;
-    const wave = 0.5 + Math.sin(this.pulse * 5.5 + this.index) * 0.5;
-    this.glowMat.opacity = 0.5 + wave * 0.35;
-    this.coreMat.opacity = 0.65 + wave * 0.35;
-    this.gate.scale.setScalar(1 + wave * 0.045);
-    this.beacon.rotation.y += delta * 1.8;
-    this.beacon.scale.setScalar(0.9 + wave * 0.32);
+    this.gateMesh.setMatrixAt(tower.index, this.zeroMatrix);
+    this.gateMesh.instanceMatrix.needsUpdate = true;
+    this.beaconMesh.setMatrixAt(tower.index, this.zeroMatrix);
+    this.beaconMesh.instanceMatrix.needsUpdate = true;
+    if (this.towerMesh) {
+      this.towerMesh.setMatrixAt(tower.index, this.zeroMatrix);
+      this.towerMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -7906,7 +8311,20 @@ function loadPyramidModel() {
   if (!pyramidModelPromise) {
     pyramidModelPromise = new Promise((resolve, reject) => {
       const loader = new THREE.OBJLoader();
-      loader.load("assets/models/Pyramid_Four-Sides_001.obj?v=imported-pyramid-1", resolve, undefined, reject);
+      loader.load("assets/models/Pyramid_Four-Sides_001.obj?v=imported-pyramid-1", source => {
+        const sourceBounds = new THREE.Box3().setFromObject(source);
+        const sourceSize = sourceBounds.getSize(new THREE.Vector3());
+        const sourceCenter = sourceBounds.getCenter(new THREE.Vector3());
+        const projected = [];
+        source.traverse(child => {
+          if (!child.isMesh) return;
+          projected.push(projectPyramidFaceUvs(child.geometry, sourceBounds));
+          child.geometry.dispose();
+        });
+        const geometry = registerSharedGeometry(mergeBufferGeometries(projected));
+        projected.forEach(g => g.dispose());
+        resolve({ geometry, sourceSize, sourceCenter, minY: sourceBounds.min.y });
+      }, undefined, reject);
     });
   }
   return pyramidModelPromise;
@@ -7952,23 +8370,12 @@ function projectPyramidFaceUvs(sourceGeometry, modelBounds) {
 function addImportedPyramid(group, radius, height) {
   loadPyramidModel().then(source => {
     if (!group.parent) return;
-    const model = source.clone(true);
-    const sourceBounds = new THREE.Box3().setFromObject(model);
-    const sourceSize = sourceBounds.getSize(new THREE.Vector3());
-    const sourceCenter = sourceBounds.getCenter(new THREE.Vector3());
-
-    model.traverse(child => {
-      if (!child.isMesh) return;
-      child.geometry = projectPyramidFaceUvs(child.geometry, sourceBounds);
-      child.material = group.userData.useChrome ? materials.playerChrome : pyramidPanelMaterial;
-      child.castShadow = true;
-      child.receiveShadow = true;
-    });
-
+    const { geometry, sourceSize, sourceCenter, minY } = source;
     const scale = Math.min(height / Math.max(sourceSize.y, 0.001), radius * 2 / Math.max(sourceSize.x, sourceSize.z, 0.001));
     const modelTop = sourceSize.y * scale;
+    const model = new THREE.Mesh(geometry, group.userData.useChrome ? materials.playerChrome : pyramidPanelMaterial);
     model.scale.setScalar(scale);
-    model.position.set(-sourceCenter.x * scale, -sourceBounds.min.y * scale, -sourceCenter.z * scale);
+    model.position.set(-sourceCenter.x * scale, -minY * scale, -sourceCenter.z * scale);
     model.rotation.y = Math.PI / 4;
     group.add(model);
 
@@ -8392,8 +8799,8 @@ function valueNoise(x, z) {
 function disposeObject(object) {
   object.traverse(child => {
     if (child.geometry && !sharedGeometries.has(child.geometry)) child.geometry.dispose();
-    if (child.material && !Object.values(materials).includes(child.material)) {
-      if (Array.isArray(child.material)) child.material.forEach(mat => mat.dispose());
+    if (child.material && !sharedMaterials.has(child.material) && !Object.values(materials).includes(child.material)) {
+      if (Array.isArray(child.material)) child.material.forEach(mat => { if (!sharedMaterials.has(mat)) mat.dispose(); });
       else child.material.dispose();
     }
   });
