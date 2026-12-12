@@ -75,7 +75,7 @@ const CONFIG = {
 };
 
 const canvas = document.querySelector("#game-canvas");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", stencil: false });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.maxPixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = CONFIG.enableShadows;
@@ -524,6 +524,27 @@ function registerSharedMaterial(material) {
   return material;
 }
 
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const FWD_AXIS = new THREE.Vector3(0, 0, -1);
+const _scratchV1 = new THREE.Vector3();
+const _scratchV2 = new THREE.Vector3();
+const _scratchV3 = new THREE.Vector3();
+const _scratchV4 = new THREE.Vector3();
+const _scratchQ1 = new THREE.Quaternion();
+const _scratchBox = new THREE.Box3();
+const _scratchRay = new THREE.Ray();
+const _fuelTintColor = new THREE.Color(0xff1e18);
+const _fuelEmissiveColor = new THREE.Color(0x7a0503);
+
+function setText(el, value) {
+  if (!el) return;
+  const str = String(value);
+  if (el._cachedText !== str) {
+    el._cachedText = str;
+    el.textContent = str;
+  }
+}
+
 function mergeBufferGeometries(entries) {
   const prepared = [];
   let totalVerts = 0;
@@ -591,6 +612,37 @@ function mergeBufferGeometries(entries) {
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;
+}
+
+function mergeStaticGroupMeshes(root, shouldSkip = null) {
+  root.updateMatrixWorld(true);
+  const invRoot = root.matrixWorld.clone().invert();
+  const buckets = new Map();
+  const toRemove = [];
+  root.traverse(child => {
+    if (!child.isMesh || child.isInstancedMesh) return;
+    if (child.material === materials.collisionInvisible || !child.material || Array.isArray(child.material)) return;
+    if (shouldSkip && shouldSkip(child)) return;
+    const relMatrix = invRoot.clone().multiply(child.matrixWorld);
+    let list = buckets.get(child.material);
+    if (!list) {
+      list = [];
+      buckets.set(child.material, list);
+    }
+    list.push({ geometry: child.geometry, matrix: relMatrix });
+    toRemove.push(child);
+  });
+  for (const child of toRemove) {
+    if (child.parent) child.parent.remove(child);
+    if (child.geometry && !sharedGeometries.has(child.geometry)) child.geometry.dispose();
+  }
+  for (const [material, entries] of buckets) {
+    if (!entries.length) continue;
+    const mergedGeo = mergeBufferGeometries(entries);
+    const mesh = new THREE.Mesh(mergedGeo, material);
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  }
 }
 
 let terrain;
@@ -1998,10 +2050,12 @@ class Tank {
 
   updateFuelTint(fuelRatio) {
     const heat = THREE.MathUtils.clamp(1 - fuelRatio, 0, 1);
+    if (this._lastFuelHeat !== undefined && Math.abs(this._lastFuelHeat - heat) < 0.002) return;
+    this._lastFuelHeat = heat;
     for (const material of this.paintMaterials) {
-      material.color.copy(material.userData.baseColor).lerp(new THREE.Color(0xff1e18), heat * 0.82);
-      material.emissive = material.emissive || new THREE.Color(0x000000);
-      material.emissive.set(0x000000).lerp(new THREE.Color(0x7a0503), heat * 0.42);
+      material.color.copy(material.userData.baseColor).lerp(_fuelTintColor, heat * 0.82);
+      if (!material.emissive) material.emissive = new THREE.Color(0x000000);
+      material.emissive.setHex(0x000000).lerp(_fuelEmissiveColor, heat * 0.42);
     }
   }
 
@@ -2995,13 +3049,22 @@ function createSupplyArena() {
 }
 
 function createPerimeterSmokeStack(seed) {
+  if (!createPerimeterSmokeStack.sharedGeo) {
+    createPerimeterSmokeStack.sharedGeo = {
+      base: registerSharedGeometry(new THREE.CylinderGeometry(12, 16, 12, 12)),
+      stack: registerSharedGeometry(new THREE.CylinderGeometry(6.5, 9, 1, 12)),
+      rim: registerSharedGeometry(new THREE.TorusGeometry(7.2, 1.1, 6, 16))
+    };
+  }
+  const geo = createPerimeterSmokeStack.sharedGeo;
   const group = new THREE.Group();
   const height = 58 + seededRandom(seed) * 28;
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(12, 16, 12, 16), materials.prisonConcrete);
+  const base = new THREE.Mesh(geo.base, materials.prisonConcrete);
   base.position.y = 6;
-  const stack = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 9, height, 18), materials.prisonPipeDirty);
+  const stack = new THREE.Mesh(geo.stack, materials.prisonPipeDirty);
+  stack.scale.y = height;
   stack.position.y = 12 + height * 0.5;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(7.2, 1.1, 8, 24), materials.prisonPipe);
+  const rim = new THREE.Mesh(geo.rim, materials.prisonPipe);
   rim.rotation.x = Math.PI * 0.5;
   rim.position.y = 12 + height;
   group.add(base, stack, rim);
@@ -3046,7 +3109,7 @@ function createFlatPrisonCompound(terrainManager) {
   slab.receiveShadow = true;
   group.add(slab);
 
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(50, 50, 1, 128), wornSteel);
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(50, 50, 1, 64), wornSteel);
   pad.position.y = 0.5;
   pad.receiveShadow = true;
   group.add(pad);
@@ -3090,9 +3153,11 @@ function createFlatPrisonCompound(terrainManager) {
   spotlight.position.copy(orb.position);
   spotlight.target = spotlightTarget;
   const haze = [];
+  const hazeGeo = registerSharedGeometry(new THREE.SphereGeometry(1, 7, 5));
+  const hazeMatA = registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff2342, transparent: true, opacity: 0.032, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+  const hazeMatB = registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff8797, transparent: true, opacity: 0.028, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
   for (let i = 0; i < 18; i++) {
-    const puffMaterial = new THREE.MeshBasicMaterial({ color: i % 3 ? 0xff2342 : 0xff8797, transparent: true, opacity: 0.022 + (i % 4) * 0.007, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 7), puffMaterial);
+    const puff = new THREE.Mesh(hazeGeo, i % 3 ? hazeMatA : hazeMatB);
     const phase = seededRandom(18000 + i * 37);
     const radius = 5 + phase * 29;
     const angle = seededRandom(18100 + i * 41) * Math.PI * 2;
@@ -3106,14 +3171,20 @@ function createFlatPrisonCompound(terrainManager) {
   homeBaseBeacon = { group: beaconGroup, orb, halo, beam, spotlight, haze, time: 0 };
 
   const roadLines = [-150, -50, 50, 150];
+  const roadEntries = [];
+  const roadDummy = new THREE.Object3D();
   for (const line of roadLines) {
-    const roadX = new THREE.Mesh(new THREE.BoxGeometry(size, 0.14, 15), materials.road);
-    roadX.position.set(0, 0.08, line);
-    group.add(roadX);
-    const roadZ = new THREE.Mesh(new THREE.BoxGeometry(15, 0.14, size), materials.road);
-    roadZ.position.set(line, 0.08, 0);
-    group.add(roadZ);
+    roadDummy.position.set(0, 0.08, line);
+    roadDummy.rotation.set(0, 0, 0);
+    roadDummy.scale.set(size, 0.14, 15);
+    roadDummy.updateMatrix();
+    roadEntries.push({ geometry: prisonGeometry.box, matrix: roadDummy.matrix.clone() });
+    roadDummy.position.set(line, 0.08, 0);
+    roadDummy.scale.set(15, 0.14, size);
+    roadDummy.updateMatrix();
+    roadEntries.push({ geometry: prisonGeometry.box, matrix: roadDummy.matrix.clone() });
   }
+  group.add(new THREE.Mesh(mergeBufferGeometries(roadEntries), materials.road));
 
   const lampStemGeo = new THREE.CylinderGeometry(0.2, 0.28, 7, 8);
   const lampOrbGeo = new THREE.SphereGeometry(0.48, 10, 7);
@@ -3271,17 +3342,23 @@ function createHexMazeWorld(terrainManager) {
   world.visible = false;
   const center = MAZE_WORLD_CENTER;
   const addBox = (parent, size, position, material, rotationY = 0, solid = false) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+    const mesh = new THREE.Mesh(prisonGeometry.box, material);
     mesh.position.set(...position);
     mesh.rotation.y = rotationY;
-    mesh.castShadow = material === materials.mazeShell;
-    mesh.receiveShadow = true;
+    mesh.scale.set(...size);
     parent.add(mesh);
-    if (solid) terrainManager.registerDestructible(mesh, world, Math.hypot(size[0], size[2]) * 0.5, {
-      indestructible: true,
-      ignoreClearZone: true,
-      preciseHit: true
-    });
+    if (solid) {
+      const collider = new THREE.Mesh(prisonGeometry.box, materials.collisionInvisible);
+      collider.position.set(...position);
+      collider.rotation.y = rotationY;
+      collider.scale.set(...size);
+      parent.add(collider);
+      terrainManager.registerDestructible(collider, world, Math.hypot(size[0], size[2]) * 0.5, {
+        indestructible: true,
+        ignoreClearZone: true,
+        preciseHit: true
+      });
+    }
     return mesh;
   };
 
@@ -3370,14 +3447,15 @@ function createHexMazeWorld(terrainManager) {
     world.userData.exitPositions.push(center.clone().add(exitLocal));
   }
 
-  const ambient = new THREE.HemisphereLight(0x8aa6bb, 0x09080d, 0.58);
+  const ambient = new THREE.HemisphereLight(0x8aa6bb, 0x09080d, 0.72);
   world.add(ambient);
-  for (let i = 0; i < 6; i++) {
-    const angle = i * Math.PI / 3;
-    const light = new THREE.PointLight(i % 2 ? 0xff7b3b : 0x63d9ff, 5.5, 95, 2);
-    light.position.set(center.x + Math.sin(angle) * 58, 16, center.z - Math.cos(angle) * 58);
+  for (let i = 0; i < 2; i++) {
+    const angle = i * Math.PI;
+    const light = new THREE.PointLight(i % 2 ? 0xff7b3b : 0x63d9ff, 7, 165, 2);
+    light.position.set(center.x + Math.sin(angle) * 46, 17, center.z - Math.cos(angle) * 46);
     world.add(light);
   }
+  mergeStaticGroupMeshes(world);
   world.updateMatrixWorld(true);
   for (const item of terrainManager.destructibles) {
     if (item.chunk === world) item.object.userData.refreshCollisionBounds?.();
@@ -3689,18 +3767,31 @@ class TerrainManager {
   hitDestructibleAlongSegment(start, end, radius) {
     let closest = null;
     let closestDistance = Infinity;
+    const minX = Math.min(start.x, end.x) - radius;
+    const maxX = Math.max(start.x, end.x) + radius;
+    const minY = Math.min(start.y, end.y) - radius;
+    const maxY = Math.max(start.y, end.y) + radius;
+    const minZ = Math.min(start.z, end.z) - radius;
+    const maxZ = Math.max(start.z, end.z) + radius;
+    _scratchV1.subVectors(end, start);
+    const segmentLengthSq = _scratchV1.lengthSq();
+    const segmentLength = segmentLengthSq > 1e-8 ? Math.sqrt(segmentLengthSq) : 0;
+    if (segmentLength > 0) {
+      _scratchRay.origin.copy(start);
+      _scratchRay.direction.copy(_scratchV1).multiplyScalar(1 / segmentLength);
+    }
+
     for (const item of this.destructibles) {
       if (!item.object.parent) continue;
       if ((item.indestructible || item.preciseHit) && item.collisionBox) {
-        const expandedBox = item.collisionBox.clone().expandByScalar(radius);
-        const direction = new THREE.Vector3().subVectors(end, start);
-        const segmentLength = direction.length();
-        if (segmentLength > 0.0001) {
-          direction.multiplyScalar(1 / segmentLength);
-          const impact = new THREE.Ray(start, direction).intersectBox(expandedBox, new THREE.Vector3());
+        const b = item.collisionBox;
+        if (b.max.x < minX || b.min.x > maxX || b.max.y < minY || b.min.y > maxY || b.max.z < minZ || b.min.z > maxZ) continue;
+        if (segmentLength > 0) {
+          _scratchBox.copy(b).expandByScalar(radius);
+          const impact = _scratchRay.intersectBox(_scratchBox, _scratchV2);
           if (impact) {
             const impactDistance = impact.distanceToSquared(start);
-            if (impactDistance <= segmentLength * segmentLength && impactDistance < closestDistance) {
+            if (impactDistance <= segmentLengthSq && impactDistance < closestDistance) {
               closest = item;
               closestDistance = impactDistance;
             }
@@ -4146,56 +4237,82 @@ class TacticalGrid {
   }
 
   updateCannonMarker(impact) {
-    const points = [];
-    const towardCamera = new THREE.Vector2(impact.x - camera.position.x, impact.z - camera.position.z);
-    if (towardCamera.lengthSq() < 0.001) towardCamera.set(0, 1);
-    towardCamera.normalize();
-    const right = new THREE.Vector2(towardCamera.y, -towardCamera.x);
+    if (!TacticalGrid.skullSegments) {
+      const segs = [];
+      const addPath = (path, closed = false) => {
+        const end = closed ? path.length : path.length - 1;
+        for (let i = 0; i < end; i++) {
+          const a = path[i];
+          const b = path[(i + 1) % path.length];
+          segs.push(a[0], a[1], b[0], b[1]);
+        }
+      };
+      const addCircle = (x, y, radius, segments = 14) => {
+        const path = [];
+        for (let i = 0; i < segments; i++) {
+          const angle = i / segments * Math.PI * 2;
+          path.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius]);
+        }
+        addPath(path, true);
+      };
+      const skull = [];
+      for (let i = 0; i <= 18; i++) {
+        const angle = Math.PI - i / 18 * Math.PI;
+        skull.push([Math.cos(angle) * 0.55, 0.14 + Math.sin(angle) * 0.55]);
+      }
+      skull.push([0.5, -0.2], [0.32, -0.32], [0.28, -0.72], [0.14, -0.56], [0, -0.82], [-0.14, -0.56], [-0.28, -0.72], [-0.32, -0.32], [-0.5, -0.2]);
+      addPath(skull, true);
+      addCircle(-0.22, 0.02, 0.12);
+      addCircle(0.22, 0.02, 0.12);
+      addPath([[-0.09, -0.2], [0, -0.38], [0.09, -0.2]], true);
+      const boneStubs = [
+        [[-1.02, 0.62], [-0.48, 0.28]], [[0.48, -0.28], [1.02, -0.62]],
+        [[-1.02, -0.62], [-0.48, -0.28]], [[0.48, 0.28], [1.02, 0.62]]
+      ];
+      for (const stub of boneStubs) addPath(stub);
+      const boneEnds = [[-1.02, 0.62, -0.05, 0.09], [1.02, -0.62, 0.05, -0.09], [-1.02, -0.62, -0.05, -0.09], [1.02, 0.62, 0.05, 0.09]];
+      for (const [x, y, dx, dy] of boneEnds) {
+        addCircle(x + dx, y + dy, 0.09, 10);
+        addCircle(x - dx, y - dy, 0.09, 10);
+      }
+      TacticalGrid.skullSegments = new Float32Array(segs);
+    }
+
+    const segs = TacticalGrid.skullSegments;
+    const vertCount = segs.length / 2;
+    let posAttr = this.cannonImpactMarker.geometry.getAttribute("position");
+    if (!posAttr || posAttr.count !== vertCount) {
+      posAttr = new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      this.cannonImpactMarker.geometry.setAttribute("position", posAttr);
+    }
+
+    let tx = impact.x - camera.position.x;
+    let tz = impact.z - camera.position.z;
+    const lenSq = tx * tx + tz * tz;
+    if (lenSq < 0.001) {
+      tx = 0;
+      tz = 1;
+    } else {
+      const inv = 1 / Math.sqrt(lenSq);
+      tx *= inv;
+      tz *= inv;
+    }
+    const rx = tz;
+    const rz = -tx;
     const scale = 7.2;
-    const worldPoint = ([x, y]) => {
-      const worldX = impact.x + (right.x * x + towardCamera.x * y) * scale;
-      const worldZ = impact.z + (right.y * x + towardCamera.y * y) * scale;
-      return new THREE.Vector3(worldX, this.terrain.getHeightAt(worldX, worldZ) + 1.35, worldZ);
-    };
-    const addPath = (path, closed = false) => {
-      const end = closed ? path.length : path.length - 1;
-      for (let i = 0; i < end; i++) {
-        points.push(worldPoint(path[i]), worldPoint(path[(i + 1) % path.length]));
-      }
-    };
-    const addCircle = (x, y, radius, segments = 14) => {
-      const path = [];
-      for (let i = 0; i < segments; i++) {
-        const angle = i / segments * Math.PI * 2;
-        path.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius]);
-      }
-      addPath(path, true);
-    };
-
-    const skull = [];
-    for (let i = 0; i <= 18; i++) {
-      const angle = Math.PI - i / 18 * Math.PI;
-      skull.push([Math.cos(angle) * 0.55, 0.14 + Math.sin(angle) * 0.55]);
+    const arr = posAttr.array;
+    for (let i = 0, vi = 0; i < segs.length; i += 2, vi += 3) {
+      const lx = segs[i];
+      const ly = segs[i + 1];
+      const worldX = impact.x + (rx * lx + tx * ly) * scale;
+      const worldZ = impact.z + (rz * lx + tz * ly) * scale;
+      arr[vi] = worldX;
+      arr[vi + 1] = this.terrain.getHeightAt(worldX, worldZ) + 1.35;
+      arr[vi + 2] = worldZ;
     }
-    skull.push([0.5, -0.2], [0.32, -0.32], [0.28, -0.72], [0.14, -0.56], [0, -0.82], [-0.14, -0.56], [-0.28, -0.72], [-0.32, -0.32], [-0.5, -0.2]);
-    addPath(skull, true);
-    addCircle(-0.22, 0.02, 0.12);
-    addCircle(0.22, 0.02, 0.12);
-    addPath([[-0.09, -0.2], [0, -0.38], [0.09, -0.2]], true);
-
-    const boneStubs = [
-      [[-1.02, 0.62], [-0.48, 0.28]], [[0.48, -0.28], [1.02, -0.62]],
-      [[-1.02, -0.62], [-0.48, -0.28]], [[0.48, 0.28], [1.02, 0.62]]
-    ];
-    for (const stub of boneStubs) addPath(stub);
-    const boneEnds = [[-1.02, 0.62, -0.05, 0.09], [1.02, -0.62, 0.05, -0.09], [-1.02, -0.62, -0.05, -0.09], [1.02, 0.62, 0.05, 0.09]];
-    for (const [x, y, dx, dy] of boneEnds) {
-      addCircle(x + dx, y + dy, 0.09, 10);
-      addCircle(x - dx, y - dy, 0.09, 10);
-    }
-
-    this.cannonImpactMarker.geometry.dispose();
-    this.cannonImpactMarker.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    posAttr.needsUpdate = true;
+    this.cannonImpactMarker.geometry.computeBoundingSphere();
   }
 
   predictMissileImpact(tankRef) {
@@ -4491,14 +4608,36 @@ class EnemyManager {
   }
 
   getGroundTanks() {
-    return [this.enemyTank, ...this.patrolTanks].filter(enemyTank => enemyTank && !enemyTank.dead);
+    if (!this._groundTanksCache) this._groundTanksCache = [];
+    const list = this._groundTanksCache;
+    list.length = 0;
+    if (this.enemyTank && !this.enemyTank.dead) list.push(this.enemyTank);
+    for (let i = 0; i < this.patrolTanks.length; i++) {
+      const t = this.patrolTanks[i];
+      if (t && !t.dead) list.push(t);
+    }
+    return list;
+  }
+
+  static getSharedShotAssets() {
+    if (!this.sharedShotAssets) {
+      this.sharedShotAssets = {
+        enemyGeo: registerSharedGeometry(new THREE.SphereGeometry(0.46, 8, 6)),
+        enemyMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff2738 })),
+        escortGeo: registerSharedGeometry(new THREE.SphereGeometry(0.2, 6, 5)),
+        escortMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0x85f6ff })),
+        prisonerGeo: registerSharedGeometry(new THREE.SphereGeometry(0.16, 6, 4)),
+        prisonerMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xffb13b })),
+        spiderGeo: registerSharedGeometry(new THREE.SphereGeometry(0.38, 8, 6)),
+        spiderMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff234f }))
+      };
+    }
+    return this.sharedShotAssets;
   }
 
   fireEnemyShell(position, direction) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.46, 10, 7),
-      new THREE.MeshBasicMaterial({ color: 0xff2738 })
-    );
+    const assets = EnemyManager.getSharedShotAssets();
+    const mesh = new THREE.Mesh(assets.enemyGeo, assets.enemyMat);
     mesh.position.copy(position);
     this.parent.add(mesh);
     this.hostileShots.push({ mesh, velocity: direction.multiplyScalar(CONFIG.enemyTankProjectileSpeed), life: 5, damage: CONFIG.enemyTankDamage, radius: 0.8 });
@@ -4506,10 +4645,8 @@ class EnemyManager {
   }
 
   fireEscortShot(position, direction) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0x85f6ff })
-    );
+    const assets = EnemyManager.getSharedShotAssets();
+    const mesh = new THREE.Mesh(assets.escortGeo, assets.escortMat);
     mesh.position.copy(position);
     this.parent.add(mesh);
     this.hostileShots.push({ mesh, velocity: direction.multiplyScalar(CONFIG.escortDroneProjectileSpeed), life: 4, damage: CONFIG.escortDroneDamage, radius: 0.35 });
@@ -4517,10 +4654,8 @@ class EnemyManager {
   }
 
   firePrisonerShot(position, direction) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 7, 5),
-      new THREE.MeshBasicMaterial({ color: 0xffb13b })
-    );
+    const assets = EnemyManager.getSharedShotAssets();
+    const mesh = new THREE.Mesh(assets.prisonerGeo, assets.prisonerMat);
     mesh.position.copy(position);
     this.parent.add(mesh);
     this.hostileShots.push({ mesh, velocity: direction.multiplyScalar(48), life: 6, damage: 2, radius: 0.3 });
@@ -4528,10 +4663,8 @@ class EnemyManager {
   }
 
   fireSpiderShot(position, direction) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.38, 10, 7),
-      new THREE.MeshBasicMaterial({ color: 0xff234f })
-    );
+    const assets = EnemyManager.getSharedShotAssets();
+    const mesh = new THREE.Mesh(assets.spiderGeo, assets.spiderMat);
     mesh.position.copy(position);
     this.parent.add(mesh);
     this.hostileShots.push({ mesh, velocity: direction.multiplyScalar(72), life: 5, damage: CONFIG.giantTarantulaDamage, radius: 0.65 });
@@ -4540,35 +4673,47 @@ class EnemyManager {
 
   updateHostileShots(delta, tankRef) {
     this.rearAlertCooldown = Math.max(0, this.rearAlertCooldown - delta);
+    const tankPos = tankRef.group.position;
+    const isCockpit = gameMode === "cockpit";
+    const fwdX = isCockpit ? -Math.sin(tankRef.group.rotation.y) : 0;
+    const fwdZ = isCockpit ? -Math.cos(tankRef.group.rotation.y) : 0;
+
     for (let i = this.hostileShots.length - 1; i >= 0; i--) {
       const shell = this.hostileShots[i];
       shell.life -= delta;
-      shell.mesh.position.addScaledVector(shell.velocity, delta);
-      if (gameMode === "cockpit" && shell.life > 0 && this.rearAlertCooldown <= 0) {
-        const toShell = shell.mesh.position.clone().sub(tankRef.group.position);
-        const distance = toShell.length();
-        if (distance > 8 && distance < 135) {
-          const forward = new THREE.Vector3(-Math.sin(tankRef.group.rotation.y), 0, -Math.cos(tankRef.group.rotation.y));
-          const behind = toShell.dot(forward) < -distance * 0.28;
-          const approaching = shell.velocity.dot(toShell.clone().negate().normalize()) > 12;
-          if (behind && approaching) {
-            this.rearAlertCooldown = 7;
-            triggerCockpitRedAlert();
+      const pos = shell.mesh.position;
+      pos.addScaledVector(shell.velocity, delta);
+      if (isCockpit && shell.life > 0 && this.rearAlertCooldown <= 0) {
+        const dx = pos.x - tankPos.x;
+        const dy = pos.y - tankPos.y;
+        const dz = pos.z - tankPos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > 64 && distSq < 18225) {
+          const distance = Math.sqrt(distSq);
+          if (dx * fwdX + dz * fwdZ < -distance * 0.28) {
+            const approach = -(shell.velocity.x * dx + shell.velocity.y * dy + shell.velocity.z * dz) / distance;
+            if (approach > 12) {
+              this.rearAlertCooldown = 7;
+              triggerCockpitRedAlert();
+            }
           }
         }
       }
-      const ground = terrain.getHeightAt(shell.mesh.position.x, shell.mesh.position.z);
-      if (shell.mesh.position.y <= ground + 0.35) shell.life = -1;
-      if (shell.life > 0 && shell.mesh.position.distanceTo(tankRef.group.position) <= CONFIG.tankCollisionRadius + shell.radius) {
+      const ground = terrain.getHeightAt(pos.x, pos.z);
+      if (pos.y <= ground + 0.35) shell.life = -1;
+      const hitDist = CONFIG.tankCollisionRadius + shell.radius;
+      if (shell.life > 0 && pos.distanceToSquared(tankPos) <= hitDist * hitDist) {
         damagePlayer(shell.damage);
-        createExplosion(shell.mesh.position, { radius: shell.damage > 2 ? 0.7 : 0.35, growth: 11, life: 0.32, color: shell.damage > 2 ? 0xff2418 : 0x63efff, coreColor: 0xfff1d0 });
+        createExplosion(pos, { radius: shell.damage > 2 ? 0.7 : 0.35, growth: 11, life: 0.32, color: shell.damage > 2 ? 0xff2418 : 0x63efff, coreColor: 0xfff1d0 });
         shell.life = -1;
       }
       if (shell.life > 0 && wingmen) {
         for (const wingman of wingmen.units) {
-          if (!wingman.dead && shell.mesh.position.distanceTo(wingman.group.position) <= wingman.collisionRadius + shell.radius) {
+          if (wingman.dead) continue;
+          const wDist = wingman.collisionRadius + shell.radius;
+          if (pos.distanceToSquared(wingman.group.position) <= wDist * wDist) {
             wingman.receiveDamage(shell.damage);
-            createExplosion(shell.mesh.position, { radius: 0.45, growth: 10, life: 0.3, color: 0xff4428, coreColor: 0xfff1d0 });
+            createExplosion(pos, { radius: 0.45, growth: 10, life: 0.3, color: 0xff4428, coreColor: 0xfff1d0 });
             shell.life = -1;
             break;
           }
@@ -4576,7 +4721,6 @@ class EnemyManager {
       }
       if (shell.life <= 0) {
         this.parent.remove(shell.mesh);
-        disposeObject(shell.mesh);
         this.hostileShots.splice(i, 1);
       }
     }
@@ -5646,14 +5790,24 @@ class EscortDrone {
   }
 
   build() {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.65, 4.1), materials.enemy);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.18, 1.15), materials.darkMetal);
-    const antenna = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.8, 0.1), materials.darkMetal);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.12), materials.redEye);
+    if (!EscortDrone.sharedGeo) {
+      EscortDrone.sharedGeo = {
+        body: registerSharedGeometry(new THREE.BoxGeometry(2.8, 0.65, 4.1)),
+        wing: registerSharedGeometry(new THREE.BoxGeometry(5.2, 0.18, 1.15)),
+        antenna: registerSharedGeometry(new THREE.BoxGeometry(0.1, 1.8, 0.1)),
+        eye: registerSharedGeometry(new THREE.BoxGeometry(1.1, 0.12, 0.12)),
+        gun: registerSharedGeometry(new THREE.CylinderGeometry(0.12, 0.18, 2.4, 7))
+      };
+    }
+    const geo = EscortDrone.sharedGeo;
+    const body = new THREE.Mesh(geo.body, materials.enemy);
+    const wing = new THREE.Mesh(geo.wing, materials.darkMetal);
+    const antenna = new THREE.Mesh(geo.antenna, materials.darkMetal);
+    const eye = new THREE.Mesh(geo.eye, materials.redEye);
     wing.position.z = 0.3;
     antenna.position.set(this.corner[0] * 0.8, 1.05, 0.8);
     eye.position.set(0, 0.05, -2.1);
-    const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 2.4, 8), materials.darkMetal);
+    const gun = new THREE.Mesh(geo.gun, materials.darkMetal);
     gun.rotation.x = Math.PI / 2;
     gun.position.z = -1.2;
     this.gunPivot.position.set(0, -0.25, -1.8);
@@ -5713,42 +5867,52 @@ class Enemy {
   }
 
   build() {
+    if (!Enemy.sharedGeo) {
+      Enemy.sharedGeo = {
+        droneBody: registerSharedGeometry(new THREE.OctahedronGeometry(2.3)),
+        droneEye: registerSharedGeometry(new THREE.SphereGeometry(0.42, 7, 5)),
+        body: registerSharedGeometry(new THREE.BoxGeometry(2.4, 3.2, 1.3)),
+        head: registerSharedGeometry(new THREE.BoxGeometry(1.4, 1.1, 1.1)),
+        eye: registerSharedGeometry(new THREE.BoxGeometry(0.95, 0.18, 0.08)),
+        leg: registerSharedGeometry(new THREE.BoxGeometry(0.45, 2.2, 0.55))
+      };
+    }
+    const geo = Enemy.sharedGeo;
     if (this.type === "drone") {
-      const body = new THREE.Mesh(new THREE.OctahedronGeometry(2.3), materials.enemy);
-      body.castShadow = true;
+      const body = new THREE.Mesh(geo.droneBody, materials.enemy);
       this.group.add(body);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), materials.redEye);
+      const eye = new THREE.Mesh(geo.droneEye, materials.redEye);
       eye.position.set(0, 0.2, -2.05);
       this.group.add(eye);
       return;
     }
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.2, 1.3), materials.enemy);
+    const body = new THREE.Mesh(geo.body, materials.enemy);
     body.position.y = 2.6;
-    body.castShadow = true;
     this.group.add(body);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.1), this.type === "android" ? materials.darkMetal : materials.enemy);
+    const head = new THREE.Mesh(geo.head, this.type === "android" ? materials.darkMetal : materials.enemy);
     head.position.y = 4.8;
-    head.castShadow = true;
     this.group.add(head);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.18, 0.08), materials.redEye);
+    const eye = new THREE.Mesh(geo.eye, materials.redEye);
     eye.position.set(0, 4.9, -0.6);
     this.group.add(eye);
     for (const x of [-0.7, 0.7]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.2, 0.55), materials.enemy);
+      const leg = new THREE.Mesh(geo.leg, materials.enemy);
       leg.position.set(x, 1, 0);
-      leg.castShadow = true;
       this.group.add(leg);
     }
   }
 
   update(delta, tankRef) {
-    const toTank = tankRef.group.position.clone().sub(this.group.position);
-    const distance = toTank.length();
-    if (distance < this.detectionRange) {
-      toTank.y = 0;
-      toTank.normalize();
-      this.group.position.addScaledVector(toTank, this.speed * delta);
+    _scratchV1.subVectors(tankRef.group.position, this.group.position);
+    const distSq = _scratchV1.lengthSq();
+    if (distSq < this.detectionRange * this.detectionRange) {
+      _scratchV1.y = 0;
+      const flatLenSq = _scratchV1.lengthSq();
+      if (flatLenSq > 0.0001) {
+        _scratchV1.multiplyScalar(1 / Math.sqrt(flatLenSq));
+        this.group.position.addScaledVector(_scratchV1, this.speed * delta);
+      }
       this.group.lookAt(tankRef.group.position.x, this.group.position.y, tankRef.group.position.z);
     }
     this.group.position.y = terrain.getHeightAt(this.group.position.x, this.group.position.z) + (this.type === "drone" ? 5 + Math.sin(performance.now() * 0.003) : 0);
@@ -5886,30 +6050,31 @@ class SkyDrone {
   }
 
   build() {
-    const add = (mesh) => {
-      mesh.castShadow = true;
-      this.group.add(mesh);
-      return mesh;
-    };
-
-    const body = add(new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.55, 4.8), materials.tankLight));
+    if (!SkyDrone.sharedGeo) {
+      SkyDrone.sharedGeo = {
+        body: registerSharedGeometry(new THREE.BoxGeometry(2.0, 0.55, 4.8)),
+        wing: registerSharedGeometry(new THREE.BoxGeometry(6.4, 0.16, 1.05)),
+        nose: registerSharedGeometry(new THREE.BoxGeometry(1.25, 0.36, 0.85)),
+        antenna: registerSharedGeometry(new THREE.BoxGeometry(0.08, 2.3, 0.08)),
+        blue: registerSharedGeometry(new THREE.BoxGeometry(1.35, 0.08, 0.12)),
+        red: registerSharedGeometry(new THREE.BoxGeometry(1.05, 0.1, 0.1))
+      };
+    }
+    const geo = SkyDrone.sharedGeo;
+    const body = new THREE.Mesh(geo.body, materials.tankLight);
     body.position.y = 0.05;
-
-    const wing = add(new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.16, 1.05), materials.tankTrim));
+    const wing = new THREE.Mesh(geo.wing, materials.tankTrim);
     wing.position.set(0, -0.02, -0.35);
-
-    const nose = add(new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.36, 0.85), materials.darkMetal));
+    const nose = new THREE.Mesh(geo.nose, materials.darkMetal);
     nose.position.set(0, 0.03, -2.72);
-
-    const antenna = add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.3, 0.08), materials.darkMetal));
+    const antenna = new THREE.Mesh(geo.antenna, materials.darkMetal);
     antenna.position.set(0.82, 1.28, 1.45);
     antenna.rotation.z = -0.1;
-
-    const blue = add(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.12), materials.blueGlow));
+    const blue = new THREE.Mesh(geo.blue, materials.blueGlow);
     blue.position.set(0, 0.36, -1.2);
-
-    const red = add(new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 0.1), materials.redEye));
+    const red = new THREE.Mesh(geo.red, materials.redEye);
     red.position.set(0, -0.24, -2.42);
+    this.group.add(body, wing, nose, antenna, blue, red);
   }
 
   update(delta, tankRef) {
@@ -6273,6 +6438,42 @@ class BombingScope {
     this.visible = false;
     this.sweepAngle = 0;
     this.impactPoint = new THREE.Vector3();
+    this.renderAccumulator = 0;
+    this.bgCanvas = null;
+    this.buildStaticBackdrop();
+  }
+
+  buildStaticBackdrop() {
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    const bg = document.createElement("canvas");
+    bg.width = width;
+    bg.height = height;
+    const ctx = bg.getContext("2d");
+    ctx.fillStyle = "rgba(0, 18, 13, 0.96)";
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = "rgba(77, 255, 166, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= width; x += width / 10) {
+      ctx.moveTo(x, 0); ctx.lineTo(x, height);
+    }
+    for (let y = 0; y <= height; y += height / 8) {
+      ctx.moveTo(0, y); ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const maxR = Math.min(width, height) * 0.5;
+    for (const radius of [0.25, 0.5, 0.75, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Pre-bake scanlines and static red reticle glow onto backdrop
+    ctx.fillStyle = "rgba(117,255,181,0.045)";
+    for (let y = 0; y < height; y += 5) ctx.fillRect(0, y, width, 1);
+    this.bgCanvas = bg;
   }
 
   toggle() {
@@ -6281,6 +6482,7 @@ class BombingScope {
     hud.status.textContent = this.visible ? "Bombing sonar online." : "Bombing sonar dismissed.";
     statusTimer = 2.2;
     if (this.visible) {
+      this.renderAccumulator = 1;
       this.render(0);
       playSonarActivation();
       if (audio) audio.speakComms("Sone Are Mode.", true);
@@ -6288,72 +6490,48 @@ class BombingScope {
   }
 
   predictImpact() {
-    const origin = this.player.group.position.clone().add(new THREE.Vector3(0, -1.2, 0));
-    const forward = new THREE.Vector3(-Math.sin(this.player.group.rotation.y), 0, -Math.cos(this.player.group.rotation.y));
-    const horizontalVelocity = forward.multiplyScalar(this.player.speed);
+    const ox = this.player.group.position.x;
+    const oy = this.player.group.position.y - 1.2;
+    const oz = this.player.group.position.z;
+    const yaw = this.player.group.rotation.y;
+    const vx = -Math.sin(yaw) * this.player.speed;
+    const vz = -Math.cos(yaw) * this.player.speed;
     let time = 0;
-    let ground = this.terrain.getHeightAt(origin.x, origin.z);
+    let ground = this.terrain.getHeightAt(ox, oz);
     for (let iteration = 0; iteration < 4; iteration++) {
-      const height = Math.max(0, origin.y - ground);
+      const height = Math.max(0, oy - ground);
       time = (-3 + Math.sqrt(9 + 2 * CONFIG.bombGravity * height)) / CONFIG.bombGravity;
-      const x = origin.x + horizontalVelocity.x * time;
-      const z = origin.z + horizontalVelocity.z * time;
-      ground = this.terrain.getHeightAt(x, z);
+      ground = this.terrain.getHeightAt(ox + vx * time, oz + vz * time);
     }
-    this.impactPoint.set(origin.x + horizontalVelocity.x * time, ground, origin.z + horizontalVelocity.z * time);
+    this.impactPoint.set(ox + vx * time, ground, oz + vz * time);
     return this.impactPoint;
   }
 
-  collectTargets() {
-    const targets = [];
-    const add = (position, type, heading = 0) => {
-      if (position) targets.push({ position, type, heading });
-    };
-    if (enemies) {
-      for (const enemy of enemies.enemies) if (!enemy.dead) add(enemy.group.position, enemy.kind || "hostile", enemy.group.rotation.y);
-      for (const enemyTank of enemies.getGroundTanks()) add(enemyTank.group.position, "tank", enemyTank.group.rotation.y);
-      for (const escort of enemies.escortDrones) if (!escort.dead) add(escort.group.position, "escort", escort.group.rotation.y);
-    }
-    if (prisonEscapees) {
-      for (const prisoner of prisonEscapees.prisoners) if (!prisoner.dead) add(prisoner.group.position, "prisoner", prisoner.group.rotation.y);
-    }
-    if (giantTarantulas) {
-      for (const spider of giantTarantulas.spiders) {
-        if (!spider.dead && spider.worldMode === this.terrain.worldMode) add(spider.root.position, "spider", spider.root.rotation.y);
-      }
-    }
-    if (bootcampManager?.active && bootcampManager.opponent?.group.visible) {
-      add(bootcampManager.opponent.group.position, "rival", bootcampManager.opponent.group.rotation.y);
-    }
-    return targets;
-  }
-
-  worldToScope(position, center, scale, width, height) {
+  worldToScope(position, center, scale, width, height, cosYaw, sinYaw, out) {
     const dx = position.x - center.x;
     const dz = position.z - center.z;
-    const yaw = this.player.group.rotation.y;
-    const localRight = dx * Math.cos(yaw) - dz * Math.sin(yaw);
-    const localForward = -dx * Math.sin(yaw) - dz * Math.cos(yaw);
-    return { x: width * 0.5 + localRight * scale, y: height * 0.5 - localForward * scale };
+    const localRight = dx * cosYaw - dz * sinYaw;
+    const localForward = -dx * sinYaw - dz * cosYaw;
+    out.x = width * 0.5 + localRight * scale;
+    out.y = height * 0.5 - localForward * scale;
+    return out;
   }
 
-  drawTarget(ctx, target, point, scale) {
-    const relativeHeading = target.heading - this.player.group.rotation.y;
+  drawTarget(ctx, type, heading, px, py, playerYaw) {
+    const relativeHeading = heading - playerYaw;
     ctx.save();
-    ctx.translate(point.x, point.y);
+    ctx.translate(px, py);
     ctx.rotate(-relativeHeading);
-    ctx.strokeStyle = target.type === "rival" ? "#fff083" : "#76ffb4";
+    ctx.strokeStyle = type === "rival" ? "#fff083" : "#76ffb4";
     ctx.lineWidth = 2.2;
-    ctx.shadowColor = ctx.strokeStyle;
-    ctx.shadowBlur = 7;
-    if (target.type === "tank" || target.type === "rival") {
+    if (type === "tank" || type === "rival") {
       ctx.strokeRect(-7, -10, 14, 20);
       ctx.beginPath();
       ctx.arc(0, -1, 4.2, 0, Math.PI * 2);
       ctx.moveTo(0, -4);
       ctx.lineTo(0, -14);
       ctx.stroke();
-    } else if (target.type === "spider") {
+    } else if (type === "spider") {
       ctx.beginPath();
       ctx.ellipse(0, 0, 8, 11, 0, 0, Math.PI * 2);
       for (const side of [-1, 1]) {
@@ -6363,7 +6541,7 @@ class BombingScope {
         }
       }
       ctx.stroke();
-    } else if (target.type === "prisoner") {
+    } else if (type === "prisoner") {
       ctx.beginPath();
       ctx.arc(0, -4, 2.4, 0, Math.PI * 2);
       ctx.moveTo(0, -1.5);
@@ -6371,7 +6549,7 @@ class BombingScope {
       ctx.moveTo(-4, 2);
       ctx.lineTo(5, 2);
       ctx.stroke();
-    } else if (target.type === "escort" || target.type === "drone") {
+    } else if (type === "escort" || type === "drone") {
       ctx.beginPath();
       ctx.moveTo(0, -8);
       ctx.lineTo(8, 7);
@@ -6390,81 +6568,112 @@ class BombingScope {
 
   render(delta) {
     if (!this.visible || !this.context) return;
+    this.sweepAngle = (this.sweepAngle + delta * 1.25) % (Math.PI * 2);
+    this.renderAccumulator += delta;
+    if (delta > 0 && this.renderAccumulator < 1 / 30) return;
+    this.renderAccumulator = 0;
+
     const ctx = this.context;
     const width = this.canvas.width;
     const height = this.canvas.height;
     const scale = Math.min(width, height) / (this.range * 2);
     const center = this.predictImpact();
-    this.sweepAngle = (this.sweepAngle + delta * 1.25) % (Math.PI * 2);
+    const playerYaw = this.player.group.rotation.y;
+    const cosYaw = Math.cos(playerYaw);
+    const sinYaw = Math.sin(playerYaw);
+    const pt = { x: 0, y: 0 };
 
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "rgba(0, 18, 13, 0.96)";
-    ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = "rgba(77, 255, 166, 0.18)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= width; x += width / 10) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
-    }
-    for (let y = 0; y <= height; y += height / 8) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
-    }
-    ctx.save();
-    ctx.translate(width * 0.5, height * 0.5);
-    for (const radius of [0.25, 0.5, 0.75, 1]) {
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.min(width, height) * 0.5 * radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    ctx.drawImage(this.bgCanvas, 0, 0);
+
+    const cx = width * 0.5;
+    const cy = height * 0.5;
     const sweepRadius = Math.min(width, height) * 0.5;
-    const gradient = ctx.createLinearGradient(0, 0, Math.sin(this.sweepAngle) * sweepRadius, -Math.cos(this.sweepAngle) * sweepRadius);
+    const sx = Math.sin(this.sweepAngle) * sweepRadius;
+    const sy = -Math.cos(this.sweepAngle) * sweepRadius;
+    const gradient = ctx.createLinearGradient(cx, cy, cx + sx, cy + sy);
     gradient.addColorStop(0, "rgba(101,255,181,0.03)");
     gradient.addColorStop(1, "rgba(101,255,181,0.48)");
     ctx.strokeStyle = gradient;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.sin(this.sweepAngle) * sweepRadius, -Math.cos(this.sweepAngle) * sweepRadius);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + sx, cy + sy);
     ctx.stroke();
-    ctx.restore();
 
-    for (const target of this.collectTargets()) {
-      const point = this.worldToScope(target.position, center, scale, width, height);
-      if (point.x < -18 || point.x > width + 18 || point.y < -18 || point.y > height + 18) continue;
-      this.drawTarget(ctx, target, point, scale);
+    const drawList = (pos, type, heading) => {
+      if (!pos) return;
+      this.worldToScope(pos, center, scale, width, height, cosYaw, sinYaw, pt);
+      if (pt.x < -18 || pt.x > width + 18 || pt.y < -18 || pt.y > height + 18) return;
+      this.drawTarget(ctx, type, heading, pt.x, pt.y, playerYaw);
+    };
+    if (enemies) {
+      for (const enemy of enemies.enemies) if (!enemy.dead) drawList(enemy.group.position, enemy.kind || "hostile", enemy.group.rotation.y);
+      if (enemies.enemyTank && !enemies.enemyTank.dead) drawList(enemies.enemyTank.group.position, "tank", enemies.enemyTank.group.rotation.y);
+      for (const patrol of enemies.patrolTanks) if (!patrol.dead) drawList(patrol.group.position, "tank", patrol.group.rotation.y);
+      for (const escort of enemies.escortDrones) if (!escort.dead) drawList(escort.group.position, "escort", escort.group.rotation.y);
+    }
+    if (prisonEscapees) {
+      for (const prisoner of prisonEscapees.prisoners) if (!prisoner.dead) drawList(prisoner.group.position, "prisoner", prisoner.group.rotation.y);
+    }
+    if (giantTarantulas) {
+      for (const spider of giantTarantulas.spiders) {
+        if (!spider.dead && spider.worldMode === this.terrain.worldMode) drawList(spider.root.position, "spider", spider.root.rotation.y);
+      }
+    }
+    if (bootcampManager?.active && bootcampManager.opponent?.group.visible) {
+      drawList(bootcampManager.opponent.group.position, "rival", bootcampManager.opponent.group.rotation.y);
     }
 
-    const playerPoint = this.worldToScope(this.player.group.position, center, scale, width, height);
+    this.worldToScope(this.player.group.position, center, scale, width, height, cosYaw, sinYaw, pt);
     ctx.strokeStyle = "rgba(111, 214, 255, 0.9)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(playerPoint.x, playerPoint.y - 8);
-    ctx.lineTo(playerPoint.x + 6, playerPoint.y + 7);
-    ctx.lineTo(playerPoint.x, playerPoint.y + 4);
-    ctx.lineTo(playerPoint.x - 6, playerPoint.y + 7);
+    ctx.moveTo(pt.x, pt.y - 8);
+    ctx.lineTo(pt.x + 6, pt.y + 7);
+    ctx.lineTo(pt.x, pt.y + 4);
+    ctx.lineTo(pt.x - 6, pt.y + 7);
     ctx.closePath();
     ctx.stroke();
 
-    const cx = width * 0.5;
-    const cy = height * 0.5;
-    ctx.strokeStyle = "#ff5a4f";
-    ctx.shadowColor = "#ff3028";
-    ctx.shadowBlur = 10;
-    ctx.lineWidth = 3;
+    // Fast double-stroke reticle glow (avoids expensive Canvas2D Gaussian shadowBlur)
     ctx.beginPath();
     ctx.arc(cx, cy, 15, 0, Math.PI * 2);
     ctx.moveTo(cx - 25, cy); ctx.lineTo(cx - 8, cy);
     ctx.moveTo(cx + 8, cy); ctx.lineTo(cx + 25, cy);
     ctx.moveTo(cx, cy - 25); ctx.lineTo(cx, cy - 8);
     ctx.moveTo(cx, cy + 8); ctx.lineTo(cx, cy + 25);
+    ctx.strokeStyle = "rgba(255, 48, 40, 0.3)";
+    ctx.lineWidth = 7;
     ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    ctx.fillStyle = "rgba(117,255,181,0.045)";
-    for (let y = 0; y < height; y += 5) ctx.fillRect(0, y, width, 1);
+    ctx.strokeStyle = "#ff5a4f";
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
   }
 }
 
 class ProjectileManager {
+  static getSharedAssets() {
+    if (!this.sharedAssets) {
+      this.sharedAssets = {
+        cannonGeo: registerSharedGeometry(new THREE.SphereGeometry(CONFIG.projectileRadius, 8, 6)),
+        cannonTrailGeo: registerSharedGeometry(new THREE.CylinderGeometry(0.11, 0.34, 2.35, 6)),
+        cannonTrailMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff7b32, transparent: true, opacity: 0.3 })),
+        homingTrailMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xffd46b, transparent: true, opacity: 0.42 })),
+        auxGeo: registerSharedGeometry(new THREE.SphereGeometry(0.24, 7, 5)),
+        auxMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0x65e8ff })),
+        auxTrailGeo: registerSharedGeometry(new THREE.CylinderGeometry(0.07, 0.22, 1.8, 6)),
+        auxTrailMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0x83f4ff, transparent: true, opacity: 0.34 })),
+        missileFlameGeo: registerSharedGeometry(new THREE.ConeGeometry(0.42, 3.3, 7, 1, true)),
+        missileFlameMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xff5a16, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending })),
+        missileCoreGeo: registerSharedGeometry(new THREE.ConeGeometry(0.2, 2.1, 6, 1, true)),
+        missileCoreMat: registerSharedMaterial(new THREE.MeshBasicMaterial({ color: 0xffef9b, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })),
+        bombGeo: registerSharedGeometry(new THREE.SphereGeometry(CONFIG.bombRadius, 8, 6)),
+        bombMarkerGeo: registerSharedGeometry(new THREE.BoxGeometry(0.2, 0.08, 1.2))
+      };
+    }
+    return this.sharedAssets;
+  }
+
   constructor(parent) {
     this.parent = parent;
     this.projectiles = [];
@@ -6506,22 +6715,22 @@ class ProjectileManager {
         shot.velocity.y -= (powered ? shot.poweredGravity : shot.ballisticGravity) * delta;
         shot.velocity.multiplyScalar(Math.exp(-(powered ? shot.poweredDrag : shot.ballisticDrag) * delta));
         shot.direction.copy(shot.velocity).normalize();
-        shot.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), shot.direction);
-        shot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shot.direction);
+        shot.mesh.quaternion.setFromUnitVectors(FWD_AXIS, shot.direction);
+        shot.quaternion.setFromUnitVectors(UP_AXIS, shot.direction);
         shot.trail.visible = powered;
       } else if (shot.homingTarget && !shot.homingTarget.dead) {
-        const toTarget = shot.homingTarget.group.position.clone().sub(shot.mesh.position);
-        if (toTarget.lengthSq() > 0.001) {
-          const desiredVelocity = toTarget.normalize().multiplyScalar(CONFIG.homingSpeed);
-          shot.velocity.lerp(desiredVelocity, Math.min(1, CONFIG.homingTurnRate * delta));
+        _scratchV1.subVectors(shot.homingTarget.group.position, shot.mesh.position);
+        if (_scratchV1.lengthSq() > 0.001) {
+          _scratchV1.normalize().multiplyScalar(CONFIG.homingSpeed);
+          shot.velocity.lerp(_scratchV1, Math.min(1, CONFIG.homingTurnRate * delta));
           shot.direction.copy(shot.velocity).normalize();
-          shot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shot.direction);
+          shot.quaternion.setFromUnitVectors(UP_AXIS, shot.direction);
         }
       } else {
         shot.homingTarget = null;
         shot.velocity.y -= CONFIG.cannonGravity * delta;
         shot.direction.copy(shot.velocity).normalize();
-        shot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shot.direction);
+        shot.quaternion.setFromUnitVectors(UP_AXIS, shot.direction);
         shot.trail.quaternion.copy(shot.quaternion);
       }
       shot.mesh.position.addScaledVector(shot.velocity, delta);
@@ -6548,7 +6757,7 @@ class ProjectileManager {
         shot.velocity.reflect(normal).multiplyScalar(0.82);
         shot.velocity.y = Math.max(shot.velocity.y, 18);
         shot.direction.copy(shot.velocity).normalize();
-        shot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shot.direction);
+        shot.quaternion.setFromUnitVectors(UP_AXIS, shot.direction);
         shot.mesh.position.y = groundHeight + shot.radius + 0.25;
         shot.bounces++;
         if (shot.bounces > 4) shot.life = -1;
@@ -6593,12 +6802,9 @@ class ProjectileManager {
 
       if (shot.life > 0) {
         for (const escort of enemyManager.escortDrones) {
-          const shotPath = shot.mesh.position.clone().sub(shot.previousPosition);
-          const pathLengthSq = shotPath.lengthSq();
-          const toEscort = escort.group.position.clone().sub(shot.previousPosition);
-          const alongPath = pathLengthSq > 0.001 ? THREE.MathUtils.clamp(toEscort.dot(shotPath) / pathLengthSq, 0, 1) : 0;
-          const closestPoint = shot.previousPosition.clone().addScaledVector(shotPath, alongPath);
-          if (!escort.dead && closestPoint.distanceTo(escort.group.position) < escort.collisionRadius + collisionRadius) {
+          if (escort.dead) continue;
+          const hitRadius = escort.collisionRadius + collisionRadius;
+          if (distanceToSegmentSquared(escort.group.position, shot.previousPosition, shot.mesh.position) < hitRadius * hitRadius) {
             if (shot.kind === "missile") this.detonateMissile(shot.mesh.position, enemyManager, skyDroneManager, shot);
             else {
               registerPlayerHit(shot, escort.group.position, 100, "drone");
@@ -6656,25 +6862,24 @@ class ProjectileManager {
 
   fire(position, direction, skyDroneManager, homingEnabled, collisionStart = position, playSound = true) {
     if (this.projectiles.length >= CONFIG.maxProjectiles) this.removeProjectile(0);
+    const assets = ProjectileManager.getSharedAssets();
     const group = new THREE.Group();
     const target = homingEnabled ? skyDroneManager.acquireHomingTarget(position, direction) : null;
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(CONFIG.projectileRadius, 14, 8), materials.orangeGlow);
+    const mesh = new THREE.Mesh(assets.cannonGeo, materials.orangeGlow);
     mesh.position.copy(position);
-    const trail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.34, 2.35, 8),
-      new THREE.MeshBasicMaterial({ color: target ? 0xffd46b : 0xff7b32, transparent: true, opacity: target ? 0.42 : 0.3 })
-    );
-    trail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
-    trail.position.copy(position).addScaledVector(direction, -1.6);
+    const trail = new THREE.Mesh(assets.cannonTrailGeo, target ? assets.homingTrailMat : assets.cannonTrailMat);
+    const dir = direction.clone().normalize();
+    trail.quaternion.setFromUnitVectors(UP_AXIS, dir);
+    trail.position.copy(position).addScaledVector(dir, -1.6);
     group.add(mesh, trail);
     this.parent.add(group);
     this.projectiles.push({
       group,
       mesh,
       trail,
-      direction: direction.clone().normalize(),
+      direction: dir,
       quaternion: trail.quaternion.clone(),
-      velocity: direction.clone().normalize().multiplyScalar(target ? CONFIG.homingSpeed : 118),
+      velocity: dir.clone().multiplyScalar(target ? CONFIG.homingSpeed : 118),
       homingTarget: target,
       bounces: 0,
       life: target ? CONFIG.homingLife : 2.8,
@@ -6691,15 +6896,13 @@ class ProjectileManager {
 
   fireAuxiliary(position, direction, owner) {
     if (this.projectiles.length >= CONFIG.maxProjectiles) this.removeProjectile(0);
+    const assets = ProjectileManager.getSharedAssets();
     const group = new THREE.Group();
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 7), new THREE.MeshBasicMaterial({ color: 0x65e8ff }));
+    const mesh = new THREE.Mesh(assets.auxGeo, assets.auxMat);
     mesh.position.copy(position);
-    const trail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.22, 1.8, 7),
-      new THREE.MeshBasicMaterial({ color: 0x83f4ff, transparent: true, opacity: 0.34 })
-    );
+    const trail = new THREE.Mesh(assets.auxTrailGeo, assets.auxTrailMat);
     const normalized = direction.clone().normalize();
-    trail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normalized);
+    trail.quaternion.setFromUnitVectors(UP_AXIS, normalized);
     trail.position.copy(position).addScaledVector(normalized, -1.1);
     group.add(mesh, trail);
     this.parent.add(group);
@@ -6731,6 +6934,7 @@ class ProjectileManager {
       return;
     }
     if (this.projectiles.length >= CONFIG.maxProjectiles) this.removeProjectile(0);
+    const assets = ProjectileManager.getSharedAssets();
     const group = new THREE.Group();
     const rangeRatio = (missileRange - 1) / 99;
     const burnTime = THREE.MathUtils.lerp(0.28, 2.7, rangeRatio);
@@ -6739,20 +6943,14 @@ class ProjectileManager {
     const mesh = createMissileModel();
     mesh.scale.setScalar(1.18);
     mesh.position.copy(launch.position);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), launch.direction);
+    mesh.quaternion.setFromUnitVectors(FWD_AXIS, launch.direction);
     const trail = new THREE.Group();
-    const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.42, 3.3, 10, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xff5a16, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending })
-    );
-    const core = new THREE.Mesh(
-      new THREE.ConeGeometry(0.2, 2.1, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffef9b, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })
-    );
+    const flame = new THREE.Mesh(assets.missileFlameGeo, assets.missileFlameMat);
+    const core = new THREE.Mesh(assets.missileCoreGeo, assets.missileCoreMat);
     flame.position.y = -0.5;
     core.position.y = -0.2;
     trail.add(flame, core);
-    trail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), launch.direction);
+    trail.quaternion.setFromUnitVectors(UP_AXIS, launch.direction);
     trail.position.copy(launch.position).addScaledVector(launch.direction, -1.75);
     group.add(mesh, trail);
     this.parent.add(group);
@@ -6804,9 +7002,10 @@ class ProjectileManager {
 
   dropBomb(position, baseVelocity) {
     if (this.projectiles.length >= CONFIG.maxProjectiles) this.removeProjectile(0);
+    const assets = ProjectileManager.getSharedAssets();
     const group = new THREE.Group();
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(CONFIG.bombRadius, 10, 8), materials.darkMetal);
-    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 1.2), materials.redEye);
+    const mesh = new THREE.Mesh(assets.bombGeo, materials.darkMetal);
+    const marker = new THREE.Mesh(assets.bombMarkerGeo, materials.redEye);
     marker.position.y = 0.18;
     mesh.add(marker);
     mesh.position.copy(position);
@@ -7593,9 +7792,11 @@ terrain.update(tank.group.position);
 positionTankOnTerrain();
 animate();
 
+const _animPrevPos = new THREE.Vector3();
+
 function animate() {
   const delta = Math.min(clock.getDelta(), 0.045);
-  const previous = tank.group.position.clone();
+  _animPrevPos.copy(tank.group.position);
 
   if (gameStarted && !gameEnded && !gamePaused) {
     if (!launchSequenceActive) updateFuel(delta);
@@ -7606,7 +7807,7 @@ function animate() {
       tank.verticalVelocity = Math.min(0, tank.verticalVelocity);
       tank.altitudeHoldY = Math.min(17, tank.altitudeHoldY ?? 17);
     }
-    const moved = tank.group.position.distanceTo(previous);
+    const moved = tank.group.position.distanceTo(_animPrevPos);
     if (!launchSequenceActive) distanceTravelled += moved;
     const normalHoverY = terrain.getHeightAt(tank.group.position.x, tank.group.position.z) + CONFIG.tankHoverHeight;
     if (!launchSequenceActive && tank.group.position.y > normalHoverY + 1) runStats.flightTime += delta;
@@ -7686,12 +7887,17 @@ function toggleCameraMode() {
 function updateCamera(delta) {
   if (gameMode === "cockpit" || mazeCockpitActive) {
     tank.group.updateMatrixWorld(true);
-    const cockpitPosition = tank.group.localToWorld(new THREE.Vector3(0, 5.62, -5.15));
-    const cockpitLook = tank.group.localToWorld(new THREE.Vector3(0, 4.92, -120));
-    camera.position.copy(cockpitPosition);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, 74, 1 - Math.pow(0.01, delta));
-    camera.updateProjectionMatrix();
-    camera.lookAt(cockpitLook);
+    _scratchV1.set(0, 5.62, -5.15);
+    tank.group.localToWorld(_scratchV1);
+    _scratchV2.set(0, 4.92, -120);
+    tank.group.localToWorld(_scratchV2);
+    camera.position.copy(_scratchV1);
+    const nextFov = THREE.MathUtils.lerp(camera.fov, 74, 1 - Math.pow(0.01, delta));
+    if (Math.abs(nextFov - camera.fov) > 0.005) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+    camera.lookAt(_scratchV2);
     cockpitCenterCannon.rotation.set(tank.turretPitch, tank.turret.rotation.y, 0, "YXZ");
     return;
   }
@@ -7699,76 +7905,92 @@ function updateCamera(delta) {
   const narrowViewport = window.innerWidth <= 620;
   const cameraDistance = profile.distance * (narrowViewport ? 1.35 : 1);
   const cameraHeight = profile.height + (narrowViewport ? 2.5 : 0);
-  const behind = new THREE.Vector3(Math.sin(tank.group.rotation.y), 0, Math.cos(tank.group.rotation.y));
-  const cameraTankPosition = tank.group.position.clone();
-  if (tank.altitudeSettleTimer > 0 && tank.altitudeHoldY !== null) {
-    cameraTankPosition.y = tank.altitudeHoldY;
-  }
-  const target = cameraTankPosition.clone().add(new THREE.Vector3(0, cameraHeight, 0)).addScaledVector(behind, cameraDistance);
+  const yaw = tank.group.rotation.y;
+  const bx = Math.sin(yaw);
+  const bz = Math.cos(yaw);
+  const tx = tank.group.position.x;
+  const ty = (tank.altitudeSettleTimer > 0 && tank.altitudeHoldY !== null) ? tank.altitudeHoldY : tank.group.position.y;
+  const tz = tank.group.position.z;
   const chaseBlend = 1 - Math.pow(profile.settle, delta);
-  camera.position.x = THREE.MathUtils.lerp(camera.position.x, target.x, chaseBlend);
-  camera.position.y = target.y;
-  camera.position.z = THREE.MathUtils.lerp(camera.position.z, target.z, chaseBlend);
-  camera.fov = THREE.MathUtils.lerp(camera.fov, profile.fov, 1 - Math.pow(0.025, delta));
-  camera.updateProjectionMatrix();
-  const look = cameraTankPosition.clone().add(new THREE.Vector3(0, profile.lookHeight, 0));
-  camera.lookAt(look);
+  camera.position.x = THREE.MathUtils.lerp(camera.position.x, tx + bx * cameraDistance, chaseBlend);
+  camera.position.y = ty + cameraHeight;
+  camera.position.z = THREE.MathUtils.lerp(camera.position.z, tz + bz * cameraDistance, chaseBlend);
+  const nextFov = THREE.MathUtils.lerp(camera.fov, profile.fov, 1 - Math.pow(0.025, delta));
+  if (Math.abs(nextFov - camera.fov) > 0.005) {
+    camera.fov = nextFov;
+    camera.updateProjectionMatrix();
+  }
+  camera.lookAt(tx, ty + profile.lookHeight, tz);
 }
 
+let _lastHpLow = null;
 function updateHUD(delta) {
+  const now = performance.now();
   sessionTimeRemaining = launchSequenceActive
     ? CONFIG.sessionDuration
-    : Math.max(0, (missionEndsAt - performance.now()) / 1000);
+    : Math.max(0, (missionEndsAt - now) / 1000);
   const missionSeconds = Math.ceil(sessionTimeRemaining);
-  hud.sessionTime.textContent = `${Math.floor(missionSeconds / 60)}:${String(missionSeconds % 60).padStart(2, "0")}`;
-  const launchSeconds = Math.max(0, Math.ceil((launchSequenceEndsAt - performance.now()) / 1000));
-  hud.missionCountdown.textContent = launchSequenceActive
-    ? `T-${String(launchSeconds).padStart(2, "0")}`
-    : `${Math.floor(missionSeconds / 60)}:${String(missionSeconds % 60).padStart(2, "0")}`;
-  const northSouth = tank.group.position.z <= 0 ? "N" : "S";
-  const eastWest = tank.group.position.x >= 0 ? "E" : "W";
-  hud.coordinates.textContent = `${northSouth} ${String(Math.round(Math.abs(tank.group.position.z))).padStart(4, "0")} | ${eastWest} ${String(Math.round(Math.abs(tank.group.position.x))).padStart(4, "0")}`;
-  const baseDistance = Math.hypot(tank.group.position.x, tank.group.position.z);
-  const baseBearingX = -tank.group.position.x;
-  const baseBearingZ = -tank.group.position.z;
+  const timeStr = `${Math.floor(missionSeconds / 60)}:${String(missionSeconds % 60).padStart(2, "0")}`;
+  setText(hud.sessionTime, timeStr);
+  if (launchSequenceActive) {
+    const launchSeconds = Math.max(0, Math.ceil((launchSequenceEndsAt - now) / 1000));
+    setText(hud.missionCountdown, `T-${String(launchSeconds).padStart(2, "0")}`);
+  } else {
+    setText(hud.missionCountdown, timeStr);
+  }
+  const px = tank.group.position.x;
+  const pz = tank.group.position.z;
+  const northSouth = pz <= 0 ? "N" : "S";
+  const eastWest = px >= 0 ? "E" : "W";
+  setText(hud.coordinates, `${northSouth} ${String(Math.round(Math.abs(pz))).padStart(4, "0")} | ${eastWest} ${String(Math.round(Math.abs(px))).padStart(4, "0")}`);
+  const baseDistance = Math.hypot(px, pz);
+  const baseBearingX = -px;
+  const baseBearingZ = -pz;
   const baseDirection = Math.abs(baseBearingZ) >= Math.abs(baseBearingX)
     ? (baseBearingZ <= 0 ? "N" : "S")
     : (baseBearingX >= 0 ? "E" : "W");
-  hud.baseRange.textContent = `BASE ${baseDirection} ${Math.round(baseDistance)} m`;
+  setText(hud.baseRange, `BASE ${baseDirection} ${Math.round(baseDistance)} m`);
   if (!launchSequenceActive && sessionTimeRemaining <= 30 && returnToBaseWarningArmed) {
     returnToBaseWarningArmed = false;
     audio.speakReturnToBase();
     hud.status.textContent = "RETURN TO BASE. Black-circle recovery bonus available.";
     statusTimer = 5;
   }
-  hud.speed.textContent = `${Math.round(Math.abs(tank.speed) * 2.4)} kph`;
-  hud.turret.textContent = `Yaw ${Math.round(THREE.MathUtils.radToDeg(wrapAngle(tank.turret.rotation.y)))} / Pitch ${THREE.MathUtils.radToDeg(tank.turretPitch).toFixed(1)} deg`;
-  hud.distance.textContent = `${(distanceTravelled / 1000).toFixed(1)} km`;
-  hud.destroyed.textContent = destroyedEnemies;
-  hud.missilesFired.textContent = runStats.missilesFired;
-  hud.fuel.textContent = Math.max(0, Math.ceil(fuel));
-  hud.ammo.textContent = ammo;
-  hud.missiles.textContent = tank.getMissileCount();
-  hud.hitPoints.textContent = `${hitPoints} / ${CONFIG.maxHitPoints}`;
-  hud.hitPoints.style.color = hitPoints <= 30 ? "#ff6658" : "#d8f8ff";
+  const speedKph = Math.round(Math.abs(tank.speed) * 2.4);
+  setText(hud.speed, `${speedKph} kph`);
+  setText(hud.turret, `Yaw ${Math.round(THREE.MathUtils.radToDeg(wrapAngle(tank.turret.rotation.y)))} / Pitch ${THREE.MathUtils.radToDeg(tank.turretPitch).toFixed(1)} deg`);
+  setText(hud.distance, `${(distanceTravelled / 1000).toFixed(1)} km`);
+  setText(hud.destroyed, destroyedEnemies);
+  setText(hud.missilesFired, runStats.missilesFired);
+  setText(hud.fuel, Math.max(0, Math.ceil(fuel)));
+  setText(hud.ammo, ammo);
+  const missileCount = tank.getMissileCount();
+  setText(hud.missiles, missileCount);
+  setText(hud.hitPoints, `${hitPoints} / ${CONFIG.maxHitPoints}`);
+  const hpLow = hitPoints <= 30;
+  if (_lastHpLow !== hpLow) {
+    _lastHpLow = hpLow;
+    hud.hitPoints.style.color = hpLow ? "#ff6658" : "#d8f8ff";
+  }
   if (gameMode === "cockpit" || mazeCockpitActive) {
-    const groundAltitude = terrain.getHeightAt(tank.group.position.x, tank.group.position.z);
-    cockpitReadouts.armor.textContent = String(Math.max(0, Math.ceil(hitPoints))).padStart(3, "0");
-    cockpitReadouts.speed.textContent = String(Math.round(Math.abs(tank.speed) * 2.4)).padStart(3, "0");
-    cockpitReadouts.altitude.textContent = String(Math.max(0, Math.round(tank.group.position.y - groundAltitude))).padStart(3, "0");
-    cockpitReadouts.ammo.textContent = String(ammo).padStart(4, "0");
-    cockpitReadouts.missiles.textContent = String(tank.getMissileCount());
-    cockpitReadouts.rival.textContent = String(Math.max(0, Math.ceil(bootcampManager?.health || 0))).padStart(3, "0");
+    const groundAltitude = terrain.getHeightAt(px, pz);
+    setText(cockpitReadouts.armor, String(Math.max(0, Math.ceil(hitPoints))).padStart(3, "0"));
+    setText(cockpitReadouts.speed, String(speedKph).padStart(3, "0"));
+    setText(cockpitReadouts.altitude, String(Math.max(0, Math.round(tank.group.position.y - groundAltitude))).padStart(3, "0"));
+    setText(cockpitReadouts.ammo, String(ammo).padStart(4, "0"));
+    setText(cockpitReadouts.missiles, String(missileCount));
+    setText(cockpitReadouts.rival, String(Math.max(0, Math.ceil(bootcampManager?.health || 0))).padStart(3, "0"));
     cockpitAlertTimer = Math.max(0, cockpitAlertTimer - delta);
     if (cockpitAlertTimer <= 0) {
       cockpitOverlay.classList.remove("red-alert");
-      cockpitReadouts.warning.textContent = hitPoints < 50 ? "DAMAGE CRITICAL" : "SYSTEM NOMINAL";
+      setText(cockpitReadouts.warning, hitPoints < 50 ? "DAMAGE CRITICAL" : "SYSTEM NOMINAL");
     }
   }
   if (hud.wingman1 && wingmen) {
-    const formatWingman = unit => unit.dead ? "DESTROYED" : `${Math.ceil(unit.health)} HP | ${unit.state.toUpperCase()}`;
-    hud.wingman1.textContent = `WINGMAN 1  ${formatWingman(wingmen.units[0])}`;
-    hud.wingman2.textContent = `WINGMAN 2  ${formatWingman(wingmen.units[1])}`;
+    const u0 = wingmen.units[0];
+    const u1 = wingmen.units[1];
+    setText(hud.wingman1, `WINGMAN 1  ${u0.dead ? "DESTROYED" : `${Math.ceil(u0.health)} HP | ${u0.state.toUpperCase()}`}`);
+    setText(hud.wingman2, `WINGMAN 2  ${u1.dead ? "DESTROYED" : `${Math.ceil(u1.health)} HP | ${u1.state.toUpperCase()}`}`);
   }
   statusTimer -= delta;
   if (statusTimer <= 0) {
@@ -7944,6 +8166,12 @@ function createBurningDystopianCity(seed) {
   return group;
 }
 
+const _sharedFxGeo = {
+  explosionSphere: registerSharedGeometry(new THREE.SphereGeometry(1, 10, 8)),
+  shockwaveTorus: registerSharedGeometry(new THREE.TorusGeometry(1, 0.085, 6, 28)),
+  sparkSphere: registerSharedGeometry(new THREE.SphereGeometry(0.11, 5, 4))
+};
+
 function createExplosion(position, options = {}) {
   const radius = options.radius ?? 1.2;
   const life = options.life ?? 0.55;
@@ -7957,24 +8185,26 @@ function createExplosion(position, options = {}) {
   }
   const group = new THREE.Group();
   const sphere = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 18, 12),
+    _sharedFxGeo.explosionSphere,
     new THREE.MeshBasicMaterial({ color, transparent: true, opacity })
   );
+  sphere.scale.setScalar(radius);
   group.position.copy(position);
   group.add(sphere);
   if (options.coreColor) {
     const coreOpacity = options.coreOpacity ?? 0.9;
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 0.38, 12, 8),
+      _sharedFxGeo.explosionSphere,
       new THREE.MeshBasicMaterial({ color: options.coreColor, transparent: true, opacity: coreOpacity })
     );
+    core.scale.setScalar(radius * 0.38);
     group.add(core);
-    explosionEffects.push({ group, sphere, core, life, maxLife: life, growth, opacity, coreOpacity });
+    explosionEffects.push({ group, sphere, core, life, maxLife: life, growth: growth * radius, opacity, coreOpacity });
     scene.add(group);
     return;
   }
   scene.add(group);
-  explosionEffects.push({ group, sphere, life, maxLife: life, growth, opacity });
+  explosionEffects.push({ group, sphere, life, maxLife: life, growth: growth * radius, opacity });
 }
 
 function createBombShockwaves(position) {
@@ -7985,8 +8215,9 @@ function createBombShockwaves(position) {
   }
   for (let i = 0; i < 3; i++) {
     const opacity = 0.2 - i * 0.035;
+    const baseRadius = 2.8 + i * 1.15;
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.8 + i * 1.15, 0.28 - i * 0.045, 8, 64),
+      _sharedFxGeo.shockwaveTorus,
       new THREE.MeshBasicMaterial({
         color: i === 2 ? 0xffb36b : 0xff5a2a,
         transparent: true,
@@ -7995,12 +8226,13 @@ function createBombShockwaves(position) {
         blending: THREE.AdditiveBlending
       })
     );
+    ring.scale.setScalar(baseRadius);
     ring.position.copy(position);
     ring.position.y += 0.35 + i * 0.04;
     ring.rotation.x = Math.PI * 0.5;
     ring.visible = i === 0;
     scene.add(ring);
-    shockwaveEffects.push({ ring, delay: i * 0.09, life: 0.72, maxLife: 0.72, growth: 8.5 + i * 1.2, opacity });
+    shockwaveEffects.push({ ring, delay: i * 0.09, life: 0.72, maxLife: 0.72, growth: (8.5 + i * 1.2) * baseRadius, opacity });
   }
 }
 
@@ -8023,15 +8255,15 @@ function registerPlayerHit(shot, position, damage, targetType) {
   audio.playHitMarker();
 }
 
+let _hitFeedbackTimer = null;
 function flashHitFeedback() {
-  hud.crosshair.classList.remove("flash");
-  hud.hitMarker.classList.remove("active");
-  void hud.hitMarker.offsetWidth;
   hud.crosshair.classList.add("flash");
   hud.hitMarker.classList.add("active");
-  window.setTimeout(() => {
+  if (_hitFeedbackTimer) window.clearTimeout(_hitFeedbackTimer);
+  _hitFeedbackTimer = window.setTimeout(() => {
     hud.crosshair.classList.remove("flash");
     hud.hitMarker.classList.remove("active");
+    _hitFeedbackTimer = null;
   }, 130);
 }
 
@@ -8056,11 +8288,10 @@ function createImpactSparks(position, direction) {
   const group = new THREE.Group();
   group.position.copy(position);
   const sparks = [];
+  const matA = new THREE.MeshBasicMaterial({ color: 0xff5a24, transparent: true, opacity: 1 });
+  const matB = new THREE.MeshBasicMaterial({ color: 0xffe49a, transparent: true, opacity: 1 });
   for (let i = 0; i < 7; i++) {
-    const spark = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 5, 4),
-      new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffe49a : 0xff5a24, transparent: true, opacity: 1 })
-    );
+    const spark = new THREE.Mesh(_sharedFxGeo.sparkSphere, i % 2 ? matB : matA);
     const velocity = direction.clone().multiplyScalar(-5 - Math.random() * 5);
     velocity.x += (Math.random() - 0.5) * 14;
     velocity.y += 4 + Math.random() * 10;
@@ -8069,17 +8300,21 @@ function createImpactSparks(position, direction) {
     sparks.push({ mesh: spark, velocity });
   }
   scene.add(group);
-  impactEffects.push({ group, sparks, life: 0.34, maxLife: 0.34 });
+  impactEffects.push({ group, sparks, mats: [matA, matB], life: 0.34, maxLife: 0.34 });
 }
 
 function updateImpactEffects(delta) {
   for (let i = impactEffects.length - 1; i >= 0; i--) {
     const effect = impactEffects[i];
     effect.life -= delta;
+    const opacity = Math.max(0, effect.life / effect.maxLife);
+    if (effect.mats) {
+      effect.mats[0].opacity = opacity;
+      effect.mats[1].opacity = opacity;
+    }
     for (const spark of effect.sparks) {
       spark.velocity.y -= 24 * delta;
       spark.mesh.position.addScaledVector(spark.velocity, delta);
-      spark.mesh.material.opacity = Math.max(0, effect.life / effect.maxLife);
     }
     if (effect.life <= 0) {
       scene.remove(effect.group);
@@ -8745,10 +8980,12 @@ function createDetentionBlock() {
   signTexture.encoding = THREE.sRGBEncoding;
   const signMaterial = new THREE.MeshBasicMaterial({ map: signTexture });
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 2.15), signMaterial);
+  sign.name = "detention-sign";
   sign.position.set(0, 29.2, -12.3);
   sign.rotation.y = Math.PI;
   group.add(sign);
 
+  mergeStaticGroupMeshes(group, child => child.name === "detention-sign");
   group.userData.landmark = "detention-block";
   return group;
 }
@@ -8951,6 +9188,7 @@ function createPrisonBuilding() {
     group.add(antenna);
   }
 
+  mergeStaticGroupMeshes(group);
   group.userData.landmark = "prison";
   return group;
 }

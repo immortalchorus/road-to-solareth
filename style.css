@@ -515,9 +515,8 @@ body {
   padding: 9px 12px;
   border: 1px solid rgba(255, 198, 92, 0.28);
   border-radius: 8px;
-  background: rgba(18, 9, 20, 0.62);
+  background: rgba(14, 8, 18, 0.84);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(9px);
   line-height: 1.45;
   font-size: 14px;
   pointer-events: none;
@@ -549,13 +548,12 @@ body {
   padding: 10px 16px 12px;
   border: 2px solid rgba(107, 238, 255, 0.7);
   border-radius: 6px;
-  background: rgba(5, 12, 19, 0.78);
+  background: rgba(5, 12, 19, 0.88);
   box-shadow: 0 0 20px rgba(61, 210, 255, 0.28), inset 0 0 14px rgba(61, 210, 255, 0.12);
   color: #d8f8ff;
   font-family: "Arial Black", Impact, "Segoe UI Black", sans-serif;
   text-align: center;
   pointer-events: none;
-  backdrop-filter: blur(7px);
 }
 
 .hit-points-label {
@@ -582,12 +580,11 @@ body {
   width: min(330px, calc(100vw - 36px));
   border: 1px solid rgba(91, 255, 184, 0.72);
   border-radius: 6px;
-  background: rgba(0, 14, 12, 0.88);
+  background: rgba(0, 14, 12, 0.94);
   box-shadow: 0 0 24px rgba(39, 255, 169, 0.18), inset 0 0 20px rgba(31, 255, 169, 0.08);
   color: #8effc6;
   font: 700 10px "Segoe UI", system-ui, sans-serif;
   pointer-events: none;
-  backdrop-filter: blur(5px);
 }
 
 .bombing-scope-header,
@@ -978,12 +975,11 @@ body {
   padding: 0 18px;
   border: 1px solid rgba(255, 211, 132, 0.44);
   border-radius: 8px;
-  background: rgba(73, 30, 42, 0.74);
+  background: rgba(65, 25, 36, 0.88);
   color: #fff4da;
   font: 700 14px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(9px);
 }
 
 #pause-button:hover,
@@ -1007,10 +1003,9 @@ body {
   padding: 6px 10px;
   border: 1px solid rgba(105, 226, 255, 0.34);
   border-radius: 8px;
-  background: rgba(11, 19, 27, 0.72);
+  background: rgba(10, 17, 24, 0.88);
   color: #d8f8ff;
   font: 700 13px "Segoe UI", system-ui, sans-serif;
-  backdrop-filter: blur(9px);
 }
 
 #rotor-volume-panel > span {
@@ -1040,12 +1035,11 @@ body {
   padding: 6px 10px;
   border: 1px solid rgba(80, 244, 255, 0.36);
   border-radius: 8px;
-  background: rgba(8, 18, 25, 0.72);
+  background: rgba(8, 17, 24, 0.88);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
   color: #d8f8ff;
   font: 700 15px "Segoe UI", system-ui, sans-serif;
   text-align: right;
-  backdrop-filter: blur(9px);
   pointer-events: none;
 }
 
@@ -1070,10 +1064,9 @@ body {
   padding: 10px 14px;
   border: 1px solid rgba(154, 220, 233, 0.25);
   border-radius: 8px;
-  background: rgba(10, 12, 21, 0.58);
+  background: rgba(10, 12, 21, 0.84);
   color: #f4ead8;
   font-size: 13px;
-  backdrop-filter: blur(9px);
   pointer-events: none;
 }
 
